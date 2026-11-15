@@ -10,6 +10,8 @@ repository.workspace = true
 description = "Integration test: Hybrid AI+Quantum medical imaging classification with LIFT"
 
 [dependencies]
+clap = { workspace = true }
+serde_json = { workspace = true }
 lift-core = { workspace = true }
 lift-ast = { workspace = true }
 lift-tensor = { workspace = true }
@@ -20,3 +22,8 @@ lift-predict = { workspace = true }
 lift-opt = { workspace = true }
 lift-export = { workspace = true }
 lift-config = { workspace = true }
+lift-quantum = { workspace = true }
+
+[[bin]]
+name = "lift-hybrid-classifier"
+path = "src/bin/hybrid_classifier.rs"

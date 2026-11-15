@@ -124,6 +124,18 @@ impl StateVector {
         self.single(qubit, [[p, z], [z, n]])
     }
 
+    pub fn rz(&mut self, qubit: usize, angle: f64) -> Result<(), StateVectorError> {
+        self.check(qubit)?;
+        let mask = 1usize << qubit;
+        let (sin, cos) = (f64::sin(angle / 2.0), f64::cos(angle / 2.0));
+        for (index, amplitude) in self.amplitudes.iter_mut().enumerate() {
+            let sign = if index & mask == 0 { -1.0 } else { 1.0 };
+            let phase = ComplexAmplitude { re: cos, im: sign * sin };
+            *amplitude = phase.mul(*amplitude);
+        }
+        Ok(())
+    }
+
     pub fn cx(&mut self, control: usize, target: usize) -> Result<(), StateVectorError> {
         self.check(control)?;
         self.check(target)?;
