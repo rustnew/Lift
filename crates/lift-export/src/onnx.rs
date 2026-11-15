@@ -242,13 +242,7 @@ impl OnnxExporter {
                 // Collect function params as graph inputs
                 for (pi, param_ty) in func.params.iter().enumerate() {
                     let input_name = format!("{}_input{}", fname, pi);
-                    graph_inputs.push(self.format_value_info(&input_name, ctx, *param_ty));
-                }
-
-                // Collect return types as graph outputs
-                for (ri, ret_ty) in func.returns.iter().enumerate() {
-                    let output_name = format!("{}_output{}", fname, ri);
-                    graph_outputs.push(self.format_value_info(&output_name, ctx, *ret_ty));
+                    graph_inputs.push(self.format_value_info("input", &input_name, ctx, *param_ty));
                 }
 
                 // Walk the ops
@@ -268,17 +262,18 @@ impl OnnxExporter {
 
                                         // Skip core.return — it just identifies output
                                         if op_name == "core.return" {
-                                            // Map the inputs of return as graph outputs
                                             for (ri, &inp) in op.inputs.iter().enumerate() {
-                                                let out_name = format!("{}_output{}", fname, ri);
-                                                if let Some(src_name) = val_names.get(&inp) {
-                                                    // Alias
-                                                    let _ = writeln!(
-                                                        out,
-                                                        "  # output {} -> {}",
-                                                        out_name, src_name
-                                                    );
-                                                }
+                                                let src_name =
+                                                    val_names.get(&inp).ok_or_else(|| {
+                                                        OnnxExportError::General(format!(
+                                                            "return value {:?} has no ONNX name",
+                                                            inp
+                                                        ))
+                                                    })?;
+                                                let ret_ty = func.returns.get(ri).ok_or_else(|| OnnxExportError::General("return arity exceeds function signature".into()))?;
+                                                graph_outputs.push(self.format_value_info(
+                                                    "output", src_name, ctx, *ret_ty,
+                                                ));
                                             }
                                             continue;
                                         }
@@ -319,7 +314,12 @@ impl OnnxExporter {
                                                 // Collect intermediate value type info
                                                 if let Some(val) = ctx.get_value(v) {
                                                     value_info_entries.push(
-                                                        self.format_value_info(&name, ctx, val.ty),
+                                                        self.format_value_info(
+                                                            "value_info",
+                                                            &name,
+                                                            ctx,
+                                                            val.ty,
+                                                        ),
                                                     );
                                                 }
 
@@ -453,6 +453,7 @@ impl OnnxExporter {
             // Nodes
             let _ = writeln!(out, "    \"node\": [");
             let mut nodes: Vec<String> = Vec::new();
+            let mut outputs: Vec<String> = Vec::new();
 
             for func in &module.functions {
                 let fname = ctx.strings.resolve(func.name).to_string();
@@ -471,6 +472,24 @@ impl OnnxExporter {
                                     if let Some(op) = ctx.get_op(op_key) {
                                         let op_name = ctx.strings.resolve(op.name).to_string();
                                         if op_name == "core.return" {
+                                            for (ri, &input) in op.inputs.iter().enumerate() {
+                                                let name =
+                                                    val_names.get(&input).ok_or_else(|| {
+                                                        OnnxExportError::General(format!(
+                                                            "return value {:?} has no ONNX name",
+                                                            input
+                                                        ))
+                                                    })?;
+                                                let ty = func.returns.get(ri).ok_or_else(|| {
+                                                    OnnxExportError::General(
+                                                        "return arity exceeds function signature"
+                                                            .into(),
+                                                    )
+                                                })?;
+                                                outputs.push(
+                                                    self.format_json_value_info(name, ctx, *ty),
+                                                );
+                                            }
                                             continue;
                                         }
 
@@ -597,14 +616,6 @@ impl OnnxExporter {
 
             // Graph outputs
             let _ = writeln!(out, "    \"output\": [");
-            let mut outputs: Vec<String> = Vec::new();
-            for func in &module.functions {
-                let fname = ctx.strings.resolve(func.name).to_string();
-                for (ri, ret_ty) in func.returns.iter().enumerate() {
-                    let name = format!("{}_output{}", fname, ri);
-                    outputs.push(self.format_json_value_info(&name, ctx, *ret_ty));
-                }
-            }
             let _ = writeln!(out, "{}", outputs.join(",\n"));
             let _ = writeln!(out, "    ]");
 
@@ -617,12 +628,13 @@ impl OnnxExporter {
 
     fn format_value_info(
         &self,
+        field: &str,
         name: &str,
         ctx: &Context,
         type_key: lift_core::types::TypeId,
     ) -> String {
         let mut info = String::new();
-        let _ = writeln!(info, "  input {{");
+        let _ = writeln!(info, "  {} {{", field);
         let _ = writeln!(info, "    name: \"{}\"", name);
         let _ = writeln!(info, "    type {{");
         let _ = writeln!(info, "      tensor_type {{");
@@ -774,10 +786,20 @@ mod tests {
         assert!(pbtxt.contains("MatMul"));
         assert!(pbtxt.contains("test_onnx"));
         assert!(pbtxt.contains("opset_import"));
+        assert!(
+            pbtxt.contains("output {\n    name: \"forward_0_r0\""),
+            "{pbtxt}"
+        );
+        assert!(
+            pbtxt.contains("value_info {\n    name: \"forward_0_r0\""),
+            "{pbtxt}"
+        );
 
         let json = exporter.export_json(&ctx).unwrap();
         assert!(json.contains("MatMul"));
         assert!(json.contains("test_onnx"));
+        assert!(json.contains("\"name\": \"forward_0_r0\""), "{json}");
+        assert!(!json.contains("\"name\": \"forward_output0\""), "{json}");
     }
 
     /// Regression test: `tensor.silu` used to export as a bare `Sigmoid`
