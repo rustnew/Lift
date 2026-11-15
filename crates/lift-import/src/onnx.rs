@@ -303,5 +303,20 @@ mod tests {
             .unwrap();
         assert_eq!(roundtrip.ops.len(), 4);
         assert!(lift_core::verifier::verify(&roundtrip).is_ok());
+
+        let before = (ctx.modules.len(), ctx.ops.len(), ctx.values.len());
+        let mut unsupported = json.clone();
+        unsupported["graph"]["node"][2]["opType"] = Value::String("Softmax".into());
+        assert!(matches!(
+            OnnxImporter::new().import_from_json(&mut ctx, &unsupported),
+            Err(OnnxImportError::UnknownOp(_))
+        ));
+        assert_eq!((ctx.modules.len(), ctx.ops.len(), ctx.values.len()), before);
+        let mut initializers = json.clone();
+        initializers["graph"]["initializer"] = serde_json::json!([{"name":"weights"}]);
+        assert!(OnnxImporter::new()
+            .import_from_json(&mut ctx, &initializers)
+            .is_err());
+        assert_eq!((ctx.modules.len(), ctx.ops.len(), ctx.values.len()), before);
     }
 }

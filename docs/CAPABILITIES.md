@@ -33,7 +33,7 @@ LIFT is a unified IR compiler for classical AI + quantum computing, written in R
 | `lift-sim` | Static analysis, GPU/QPU cost models, energy |
 | `lift-predict` | Roofline prediction, quantum prediction |
 | `lift-config` | `.lith` file parser, O0-O3 level pipeline, quantum provider |
-| `lift-import` | ONNX, PyTorch FX, OpenQASM import (skeletons) |
+| `lift-import` | Limited ONNX JSON graph import; PyTorch FX and OpenQASM import remain unimplemented |
 | `lift-export` | LLVM IR, ONNX (opset 21), OpenQASM 3.0 export |
 | `lift-cli` | CLI: verify, analyse, print, optimise, predict, export |
 | `lift-codegen` | Programmatic model generation, multi-format export |
@@ -62,8 +62,8 @@ Central structure with SlotMaps for values, ops, blocks, regions, types + String
 ### Stage 5 — Verification (COMPLETE, 4 passes)
 - **SSA**: every value defined exactly once, every use after its definition
 - **Well-formedness**: no dangling references (ops ↔ values ↔ blocks ↔ regions)
-- **Linearity**: every qubit consumed exactly once (no-cloning)
-- **Semantic**: input arity of every operation checked against dialect signatures (core + tensor + quantum + hybrid), via `verify_semantics()` / `verify_with_dialects()`
+- **Linearity**: detects repeated consumption of a qubit value; unused qubits and branches are not fully checked
+- **Semantic**: registered dialects check supported operation signatures; MatMul, Add and ReLU also check tensor types and shapes
 
 13 error types: UndefinedValue, MultipleDefinition, DominanceViolation, TypeMismatch, LinearityViolation, QubitLeaked, BranchLinearityMismatch, DanglingReference, MissingTerminator, OrphanedOperation, OrphanedBlock, InvalidOperation, SemanticError.
 
@@ -147,17 +147,17 @@ Types, operations, shapes, FLOPs, memory, gates, noise, topology, QEC, Kraus, be
 
 The exporter produces `define void @func(ptr %arg0) { entry: ; tensor.matmul  ret void }`. Operations are emitted as **comments**, not real LLVM IR. No cuBLAS/cuDNN calls, no memory management.
 
-## 4.2 ONNX Export — OPERATIONAL
+## 4.2 ONNX Export — PARTIAL
 
-The ONNX exporter produces protobuf text (opset 21) with 70+ operations mapped to standard ONNX and com.microsoft ops. Data types, shapes, and initializer nodes are generated. **Missing**: binary protobuf serialisation (currently text only), connected node graphs (nodes are emitted sequentially without explicit edges).
+The exporter emits protobuf text and JSON (opset 21). Inputs, node results and graph outputs are connected by names. Binary protobuf serialization and comprehensive operator and attribute support are still missing; interoperability with the official ONNX checker and ONNX Runtime has not yet been verified for the current changes.
 
 ## 4.3 OpenQASM Export — all 48 gates handled, 2 as comments
 
 Every `QuantumGate` variant has a match arm; 46 produce a real QASM gate instruction (including less-common ones like `MCX`, `CSWAP`, `GPI`/`GPI2`, `XX`/`YY`/`ZZ`). `IfElse` and `ParamGate` are control-flow/generic wrappers rather than fixed gates, so they emit a descriptive comment instead of a gate line. Gate order follows the real circuit order (`block.ops`) and qubit indices are resolved from each gate's actual operand chain, not a counter.
 
-## 4.4 ONNX/PyTorch/QASM Import — SKELETONS
+## 4.4 ONNX/PyTorch/QASM Import — PARTIAL
 
-All 3 importers read the source format but create an **empty** module+function. No node/operation is actually converted into LIFT operations.
+The ONNX protobuf-JSON importer translates a restricted set of static FP32 `MatMul`, `Add`, and `Relu` graphs to LIFT IR. It rejects initializers, attributes and unsupported operators. Binary ONNX is not supported. The PyTorch and QASM importers report an error rather than silently discarding their input.
 
 ## 4.5 Layout Mapping — ANNOTATION ONLY
 
@@ -171,17 +171,17 @@ Works for about 20 of the 110 operations. Missing: Conv3D, ConvTranspose2D, Resh
 
 # 5. Missing Features
 
-## 5.1 No Semantic Verification of Operand Shapes
+## 5.1 Partial Semantic Verification of Operand Shapes
 
-The verifier checks SSA/well-formedness/linearity but **does NOT check** that `tensor.matmul` has 2 tensor inputs, that dimensions are compatible, that `tensor.conv2d` receives a 4D tensor, etc.
+Dialect-aware verification checks tensor operands, element types and inferred result shapes for `tensor.matmul`, `tensor.add` and `tensor.relu`. Many other operations, including `tensor.conv2d`, still lack equivalent checks.
 
 ## 5.2 No Real Execution
 
-LIFT cannot **execute** a program. It is purely an analysis compiler. There is no runtime, no interpreter, no GPU/QPU execution backend.
+There is no tensor runtime, general interpreter, or GPU/QPU execution backend. A limited CPU reference simulator can execute supported quantum IR functions.
 
-## 5.3 No Real Quantum Simulation
+## 5.3 Limited Quantum Simulation
 
-The `quantum_sim` module does **static analysis** (gate counting, fidelity estimation). It does NOT simulate quantum state (no state vector, no density matrix, no Monte Carlo simulation).
+`lift_quantum::StateVector` simulates ideal H, X, Z and CX gates on up to 20 qubits. `simulate_function` executes supported single-block qubit-only IR functions and rejects other instructions. It does not implement measurement sampling, noise, density matrices, or a general circuit runtime. The separate `lift-sim::quantum_sim` module remains static analysis.
 
 ## 5.4 No Machine Code Generation
 
@@ -215,10 +215,10 @@ No data loading (datasets), no data loaders, no preprocessing. LIFT works purely
 
 | Limitation | Impact |
 |------------|--------|
-| No execution | LIFT analyses but cannot execute a model |
+| Limited execution | No tensor runtime or hardware execution; only a subset of quantum IR can be simulated |
 | Skeleton export | Generated code (LLVM/QASM) is not executable as-is |
-| Skeleton import | Cannot import a real ONNX/PyTorch model |
-| No QC simulation | Fidelity estimated by formula, not real simulation |
+| Limited import | ONNX JSON subset only; no binary ONNX or PyTorch graph translation |
+| Limited quantum simulation | Only ideal H/X/Z/CX state vectors; no noise or measurement sampling |
 
 ## 6.2 Cost Model Limitations
 
@@ -228,11 +228,10 @@ No data loading (datasets), no data loaders, no preprocessing. LIFT works purely
 
 ## 6.3 Verifier Limitations
 
-- No operand type checking (input types vs. signature)
-- No dimension-compatibility checking (tensor shapes)
+- Operand type and tensor dimension checks cover only MatMul, Add and ReLU
 - No complete dominance checking (CFG)
 - Linearity verification does not exhaustively handle conditional branches
-- Semantic verification checks arity but not tensor dimensions
+- Semantic checks for other operations remain incomplete
 
 ## 6.4 Optimiser Limitations
 
@@ -290,14 +289,14 @@ LIFT's goal is: **"Simulate → Predict → Optimise → Compile"**. Current sta
 
 | Goal | State | What's missing |
 |------|-------|-----------------|
-| **Simulate** | 40% | Static analysis is solid, but no real execution simulation (no quantum state vector, no tensor interpreter) |
+| **Simulate** | Partial | Limited ideal state-vector simulation; no tensor interpreter or noisy simulation |
 | **Predict** | 70% | GPU roofline OK, quantum prediction OK, but the model is too simplified (no cache, no multi-GPU, no scheduling) |
 | **Optimise** | 70% | 13 passes wired in, O0-O3 pipeline, semantic verification, generic fusions, gate decomposition, real SWAP routing; missing a general rewrite graph and attention/layernorm fusions |
 | **Compile** | 10% | LLVM/QASM export are skeletons, no real executable code |
 
 ## 8.1 To Reach Simulate (100%)
 
-1. **Quantum state-vector simulator**: multiply gate matrices onto a 2^n vector. Needed to validate quantum circuits.
+1. **Extend the quantum state-vector simulator**: cover more gates, measurement and noise, and validate against an independent simulator.
 2. **Tensor interpreter**: execute tensor ops with real, numpy-like values. Needed to validate AI models.
 3. **Monte Carlo simulation**: to estimate the measurement distribution under noise.
 
@@ -383,6 +382,6 @@ LIFT's goal is: **"Simulate → Predict → Optimise → Compile"**. Current sta
 | **Execution possible** | No |
 | **Real compilation** | No |
 
-**LIFT is a solid, well-tested IR analysis and optimisation framework**, with excellent dialect coverage (tensor, quantum, hybrid) and a clean architecture. Its strength is static analysis (FLOPs, memory, fidelity, noise, cost). The addition of ONNX export (opset 21) and the `lift-codegen` binary now makes it possible to generate models programmatically and export them to 3 backends (LLVM, ONNX, QASM). **What it mainly lacks** is the ability to actually execute code: LLVM export is a skeleton, imports are empty, and there is no runtime. To become a complete "Simulate → Predict → Optimise → Compile" compiler, it needs real lowering, functional imports, and a simulator.
+LIFT provides IR construction, analysis and optimisation across tensor and quantum dialects. The ONNX JSON importer and ideal state-vector simulator currently cover small subsets. A general runtime, binary ONNX interoperability, broader simulation and executable LLVM lowering remain future work.
 
 **This document is a complete and honest analysis of LIFT's current state.**
