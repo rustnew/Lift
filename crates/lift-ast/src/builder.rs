@@ -46,6 +46,8 @@ impl IrBuilder {
         ctx: &mut Context,
         func: &FuncDecl,
     ) -> Result<FunctionData, String> {
+        // SSA names are scoped to a function, not to the builder or module.
+        self.value_map.clear();
         let name_id = ctx.intern_string(&func.name);
 
         let param_types: Vec<_> = func
@@ -314,6 +316,35 @@ fn parse_dtype(s: &str) -> Result<DataType, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_values_do_not_leak_into_the_next_function() {
+        let source = r#"
+module @test {
+    func @first(%x: f32) -> f32 { return %x }
+    func @second() -> f32 { return %x }
+}
+"#;
+        let program = crate::parse_source(source).expect("source should parse");
+        let error = IrBuilder::new()
+            .build_program(&mut Context::new(), &program)
+            .expect_err("a value from another function must be undefined");
+        assert!(error.contains("Undefined value in return: %x"), "{error}");
+    }
+
+    #[test]
+    fn functions_can_reuse_the_same_local_names() {
+        let source = r#"
+module @test {
+    func @first(%x: f32) -> f32 { return %x }
+    func @second(%x: f32) -> f32 { return %x }
+}
+"#;
+        let program = crate::parse_source(source).expect("source should parse");
+        let mut ctx = Context::new();
+        IrBuilder::new().build_program(&mut ctx, &program).unwrap();
+        assert!(lift_core::verifier::verify(&ctx).is_ok());
+    }
     use crate::lexer::Lexer;
     use crate::parser::Parser;
 
