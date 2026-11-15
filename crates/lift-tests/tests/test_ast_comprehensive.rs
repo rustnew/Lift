@@ -391,3 +391,62 @@ fn return_arity_must_match_function_signature() {
         .iter()
         .any(|e| matches!(e, lift_core::verifier::VerifyError::InvalidOperation(_))));
 }
+
+#[test]
+fn verifier_rejects_values_from_a_different_function() {
+    let mut ctx = parse_and_build(
+        r#"module @m {
+            func @first(%x: f32) -> f32 { return %x }
+            func @second(%y: f32) -> f32 { return %y }
+        }"#,
+    );
+    assert!(lift_core::verifier::verify(&ctx).is_ok());
+    let first = ctx.modules[0].functions[0].body.unwrap();
+    let second = ctx.modules[0].functions[1].body.unwrap();
+    let first_block = ctx.regions[first].blocks[0];
+    let second_block = ctx.regions[second].blocks[0];
+    let foreign_value = ctx.blocks[first_block].args[0];
+    let return_op = ctx.blocks[second_block].ops[0];
+    ctx.ops[return_op].inputs[0] = foreign_value;
+
+    let errors = lift_core::verifier::verify(&ctx).unwrap_err();
+    assert!(errors.iter().any(|error| matches!(error,
+        lift_core::verifier::VerifyError::InvalidOperation(message) if message.contains("different function")
+    )));
+}
+
+#[test]
+fn verifier_allows_captures_in_nested_regions_of_the_same_function() {
+    let mut ctx = parse_and_build(
+        r#"module @m {
+        func @f(%x: f32) -> f32 { return %x }
+    }"#,
+    );
+    let body = ctx.modules[0].functions[0].body.unwrap();
+    let parent = ctx.regions[body].blocks[0];
+    let arg = ctx.blocks[parent].args[0];
+    let ty = ctx.values[arg].ty;
+    let (container, _) = ctx.create_op(
+        "core.constant",
+        "core",
+        vec![],
+        vec![],
+        Default::default(),
+        lift_core::location::Location::unknown(),
+    );
+    ctx.insert_op_before(ctx.blocks[parent].ops[0], container);
+    let region = ctx.create_region();
+    let nested = ctx.create_block();
+    ctx.add_block_to_region(region, nested);
+    ctx.attach_region_to_op(container, region);
+    let (inner, _) = ctx.create_op(
+        "tensor.relu",
+        "tensor",
+        vec![arg],
+        vec![ty],
+        Default::default(),
+        lift_core::location::Location::unknown(),
+    );
+    ctx.add_op_to_block(nested, inner);
+    assert!(lift_core::verifier::verify(&ctx).is_ok());
+}

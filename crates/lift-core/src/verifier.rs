@@ -72,6 +72,7 @@ impl<'a> Verifier<'a> {
     pub fn verify_all(&mut self) -> Result<(), Vec<VerifyError>> {
         self.verify_ssa();
         self.verify_dominance();
+        self.verify_function_scope();
         self.verify_well_formedness();
         self.verify_function_returns();
         self.verify_linearity();
@@ -90,6 +91,7 @@ impl<'a> Verifier<'a> {
     ) -> Result<(), Vec<VerifyError>> {
         self.verify_ssa();
         self.verify_dominance();
+        self.verify_function_scope();
         self.verify_well_formedness();
         self.verify_function_returns();
         self.verify_linearity();
@@ -162,6 +164,61 @@ impl<'a> Verifier<'a> {
         self.defined = all_defined;
     }
 
+    /// Reject references between functions while permitting captures within
+    /// nested regions. This does not replace cross-block dominance checking.
+    fn verify_function_scope(&mut self) {
+        use std::collections::HashMap;
+
+        let mut value_owners = HashMap::new();
+        let mut op_owners = HashMap::new();
+        let functions = self.ctx.modules.iter().flat_map(|m| m.functions.iter());
+        for (function_id, function) in functions.enumerate() {
+            let mut regions: Vec<_> = function.body.into_iter().collect();
+            let mut visited = HashSet::new();
+            while let Some(region_key) = regions.pop() {
+                if !visited.insert(region_key) {
+                    continue;
+                }
+                let Some(region) = self.ctx.regions.get(region_key) else {
+                    continue;
+                };
+                for block in region
+                    .blocks
+                    .iter()
+                    .filter_map(|key| self.ctx.blocks.get(*key))
+                {
+                    for &arg in &block.args {
+                        value_owners.insert(arg, function_id);
+                    }
+                    for &op_key in &block.ops {
+                        let Some(op) = self.ctx.ops.get(op_key) else {
+                            continue;
+                        };
+                        op_owners.insert(op_key, function_id);
+                        for &result in &op.results {
+                            value_owners.insert(result, function_id);
+                        }
+                        regions.extend(op.regions.iter().copied());
+                    }
+                }
+            }
+        }
+        for (op_key, function_id) in op_owners {
+            let op = &self.ctx.ops[op_key];
+            for &input in &op.inputs {
+                if value_owners
+                    .get(&input)
+                    .is_some_and(|owner| *owner != function_id)
+                {
+                    self.errors.push(VerifyError::InvalidOperation(format!(
+                        "operation {:?} uses value {:?} from a different function",
+                        op_key, input
+                    )));
+                }
+            }
+        }
+    }
+
     /// Checks that every op's inputs are defined before that op runs, within
     /// its own block's program order (block args count as defined from the
     /// start). `verify_ssa` only checks that a used value is defined
@@ -170,11 +227,8 @@ impl<'a> Verifier<'a> {
     ///
     /// Only values this same block itself defines (its own args, or results
     /// of its own ops) are checked for ordering here: a value owned by a
-    /// different block is left to `verify_ssa`'s existence check. Every
-    /// function body today is a single block (no branches yet), so that
-    /// scope limit does not miss anything reachable in practice, and it
-    /// avoids false positives if a future multi-block construct legitimately
-    /// threads a value in from an enclosing scope.
+    /// different block is not checked for dominance here. Function scope is
+    /// checked separately; complete cross-block dominance remains unsupported.
     fn verify_dominance(&mut self) {
         use std::collections::HashMap;
 
