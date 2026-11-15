@@ -36,6 +36,58 @@ impl Dialect for TensorDialect {
             None => Err(format!("Unknown tensor operation: {}", full_name)),
         }
     }
+
+    fn verify_op_types(
+        &self,
+        ctx: &lift_core::Context,
+        op: &lift_core::operations::OperationData,
+    ) -> Result<(), String> {
+        use lift_core::types::{CoreType, TypeData};
+        let name = ctx.strings.resolve(op.name);
+        let Some(kind) = TensorOp::from_name(name) else {
+            return Ok(());
+        };
+        // Other operations require their own shape and type semantics.
+        if !matches!(kind, TensorOp::MatMul | TensorOp::Add | TensorOp::ReLU) {
+            return Ok(());
+        }
+        if op.results.len() != 1 {
+            return Err(format!("{} expects exactly one result", name));
+        }
+        let tensor = |key| {
+            let value = ctx
+                .values
+                .get(key)
+                .ok_or_else(|| format!("{} has an invalid value", name))?;
+            match ctx.resolve_type(value.ty) {
+                CoreType::Opaque {
+                    data: TypeData::Tensor(info),
+                    ..
+                } => Ok(info),
+                _ => Err(format!("{} expects tensor operands and result", name)),
+            }
+        };
+        let inputs = op
+            .inputs
+            .iter()
+            .map(|&v| tensor(v))
+            .collect::<Result<Vec<_>, _>>()?;
+        let output = tensor(op.results[0])?;
+        if inputs.iter().any(|input| input.dtype != inputs[0].dtype)
+            || output.dtype != inputs[0].dtype
+        {
+            return Err(format!("{} requires matching element types", name));
+        }
+        let inferred =
+            crate::shape::ShapeInference::infer_output_shape(&kind, &inputs, Some(&op.attrs))?;
+        let expected = &inferred[0].shape;
+        if expected.len() != output.shape.len() || expected.iter().zip(&output.shape).any(|(a, b)| {
+            matches!((a.static_value(), b.static_value()), (Some(x), Some(y)) if x != y)
+        }) {
+            return Err(format!("{} result shape does not match inferred shape", name));
+        }
+        Ok(())
+    }
 }
 
 pub fn register_tensor_dialect(registry: &mut lift_core::dialect::DialectRegistry) {

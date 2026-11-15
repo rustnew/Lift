@@ -3,6 +3,15 @@ pub trait Dialect: std::fmt::Debug {
     fn name(&self) -> &str;
     fn verify_op(&self, op_name: &str, num_inputs: usize, num_results: usize)
         -> Result<(), String>;
+
+    /// Optional type and attribute verification for an operation.
+    fn verify_op_types(
+        &self,
+        _ctx: &crate::context::Context,
+        _op: &crate::operations::OperationData,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]

@@ -125,6 +125,13 @@ impl<'a> Verifier<'a> {
                     op: op_key,
                     message: msg,
                 });
+                continue;
+            }
+            if let Err(message) = dialect.verify_op_types(self.ctx, op) {
+                self.errors.push(VerifyError::SemanticError {
+                    op: op_key,
+                    message,
+                });
             }
         }
     }

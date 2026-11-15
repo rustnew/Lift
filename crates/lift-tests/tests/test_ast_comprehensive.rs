@@ -393,6 +393,34 @@ fn return_arity_must_match_function_signature() {
 }
 
 #[test]
+fn semantic_verifier_checks_tensor_matmul_shapes() {
+    let mut registry = lift_core::DialectRegistry::new();
+    lift_core::dialect::register_builtin_dialects(&mut registry);
+    lift_tensor::dialect::register_tensor_dialect(&mut registry);
+    for (right_shape, result_shape, valid) in [
+        ("3x4", "2x4", true),
+        ("5x4", "2x4", false),
+        ("3x4", "2x5", false),
+    ] {
+        let source = format!(
+            r#"#dialect tensor
+module @m {{
+    func @f(%a: tensor<2x3xf32>, %b: tensor<{right_shape}xf32>) -> tensor<{result_shape}xf32> {{
+        %y = "tensor.matmul"(%a, %b) : (tensor<2x3xf32>, tensor<{right_shape}xf32>) -> tensor<{result_shape}xf32>
+        return %y
+    }}
+}}"#
+        );
+        let ctx = parse_and_build(&source);
+        assert_eq!(
+            lift_core::verifier::verify_with_dialects(&ctx, &registry).is_ok(),
+            valid,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn verifier_rejects_values_from_a_different_function() {
     let mut ctx = parse_and_build(
         r#"module @m {
