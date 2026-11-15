@@ -71,6 +71,9 @@ impl IrBuilder {
 
         // Create block arguments for function parameters
         for (i, param) in func.params.iter().enumerate() {
+            if self.value_map.contains_key(&param.name) {
+                return Err(format!("Duplicate SSA name: %{}", param.name));
+            }
             let val = ctx.create_block_arg(block, param_types[i]);
             self.value_map.insert(param.name.clone(), val);
         }
@@ -102,6 +105,12 @@ impl IrBuilder {
         block: lift_core::blocks::BlockKey,
         op: &OpAssign,
     ) -> Result<(), String> {
+        let mut new_names = std::collections::HashSet::new();
+        for name in &op.results {
+            if self.value_map.contains_key(name) || !new_names.insert(name) {
+                return Err(format!("Duplicate SSA name: %{}", name));
+            }
+        }
         // Resolve input operands
         let mut inputs = Vec::new();
         for operand in &op.operands {
@@ -316,6 +325,27 @@ fn parse_dtype(s: &str) -> Result<DataType, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_redefined_ssa_names() {
+        for source in [
+            r#"module @m { func @f(%x: f32, %x: f32) -> f32 { return %x } }"#,
+            r#"module @m { func @f(%x: f32) -> f32 {
+                %x = "tensor.relu"(%x) : (f32) -> f32
+                return %x
+            } }"#,
+            r#"module @m { func @f(%x: f32) -> f32 {
+                %a, %a = "test.pair"(%x) : (f32) -> (f32, f32)
+                return %a
+            } }"#,
+        ] {
+            let program = crate::parse_source(source).expect("source should parse");
+            let error = IrBuilder::new()
+                .build_program(&mut Context::new(), &program)
+                .expect_err("duplicate SSA names must be rejected");
+            assert!(error.contains("Duplicate SSA name"), "{error}");
+        }
+    }
 
     #[test]
     fn function_values_do_not_leak_into_the_next_function() {
