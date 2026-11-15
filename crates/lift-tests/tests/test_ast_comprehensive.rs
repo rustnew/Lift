@@ -320,6 +320,7 @@ module @mlp {
         return %h3
     }
 }
+
 "#,
     );
     assert!(lift_core::verifier::verify(&ctx).is_ok());
@@ -363,4 +364,30 @@ module @test {
     assert!(printed.contains("tensor.relu"));
     assert!(printed.contains("tensor<4xf32>"));
     assert!(printed.contains("core.return"));
+}
+
+#[test]
+fn return_type_must_match_function_signature() {
+    let ctx = parse_and_build(
+        r#"module @m {
+        func @f(%x: tensor<4xf32>) -> tensor<8xf32> { return %x }
+    }"#,
+    );
+    let errors = lift_core::verifier::verify(&ctx).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| matches!(e, lift_core::verifier::VerifyError::TypeMismatch { .. })));
+}
+
+#[test]
+fn return_arity_must_match_function_signature() {
+    let ctx = parse_and_build(
+        r#"module @m {
+        func @f(%x: f32) -> (f32, f32) { return %x }
+    }"#,
+    );
+    let errors = lift_core::verifier::verify(&ctx).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| matches!(e, lift_core::verifier::VerifyError::InvalidOperation(_))));
 }

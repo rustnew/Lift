@@ -73,6 +73,7 @@ impl<'a> Verifier<'a> {
         self.verify_ssa();
         self.verify_dominance();
         self.verify_well_formedness();
+        self.verify_function_returns();
         self.verify_linearity();
 
         if self.errors.is_empty() {
@@ -90,6 +91,7 @@ impl<'a> Verifier<'a> {
         self.verify_ssa();
         self.verify_dominance();
         self.verify_well_formedness();
+        self.verify_function_returns();
         self.verify_linearity();
         self.verify_semantics(registry);
 
@@ -258,6 +260,50 @@ impl<'a> Verifier<'a> {
                         "Region {:?} references non-existent block {:?}",
                         region_key, block
                     )));
+                }
+            }
+        }
+    }
+
+    /// Check return operands against the enclosing function's declared results.
+    fn verify_function_returns(&mut self) {
+        for module in &self.ctx.modules {
+            for function in &module.functions {
+                let Some(region) = function.body.and_then(|key| self.ctx.regions.get(key)) else {
+                    continue;
+                };
+                for block in region
+                    .blocks
+                    .iter()
+                    .filter_map(|key| self.ctx.blocks.get(*key))
+                {
+                    for &op_key in &block.ops {
+                        let Some(op) = self.ctx.ops.get(op_key) else {
+                            continue;
+                        };
+                        if self.ctx.strings.resolve(op.name) != "core.return" {
+                            continue;
+                        }
+                        if op.inputs.len() != function.returns.len() {
+                            self.errors.push(VerifyError::InvalidOperation(format!(
+                                "return in function {} has {} operands, expected {}",
+                                self.ctx.strings.resolve(function.name),
+                                op.inputs.len(),
+                                function.returns.len()
+                            )));
+                        }
+                        for (&value, &expected) in op.inputs.iter().zip(&function.returns) {
+                            if let Some(actual) = self.ctx.values.get(value).map(|v| v.ty) {
+                                if actual != expected {
+                                    self.errors.push(VerifyError::TypeMismatch {
+                                        op: op_key,
+                                        expected: format!("{:?}", self.ctx.resolve_type(expected)),
+                                        actual: format!("{:?}", self.ctx.resolve_type(actual)),
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
