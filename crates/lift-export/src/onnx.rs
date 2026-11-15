@@ -689,13 +689,14 @@ impl OnnxExporter {
                     .shape
                     .iter()
                     .map(|d| match d {
-                        Dimension::Constant(s) => s.to_string(),
-                        _ => "\"?\"".to_string(),
+                        Dimension::Constant(s) => format!("{{ \"dimValue\": \"{}\" }}", s),
+                        Dimension::Symbolic(s) => format!("{{ \"dimParam\": \"{}\" }}", s),
+                        _ => "{}".to_string(),
                     })
                     .collect();
                 let _ = write!(
                     info,
-                    ", \"type\": {{ \"tensorType\": {{ \"elemType\": {}, \"shape\": [{}] }} }}",
+                    ", \"type\": {{ \"tensorType\": {{ \"elemType\": {}, \"shape\": {{ \"dim\": [{}] }} }} }}",
                     onnx_dt as i32,
                     dims.join(", ")
                 );
