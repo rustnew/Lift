@@ -44,6 +44,8 @@ pub enum StateVectorError {
     InvalidQubit { qubit: usize, num_qubits: usize },
     #[error("control and target must be different qubits")]
     DuplicateQubit,
+    #[error("cannot simulate IR: {0}")]
+    InvalidIr(String),
 }
 
 /// An ideal quantum state initialized to |0...0>.
@@ -137,6 +139,109 @@ impl StateVector {
         }
         Ok(())
     }
+}
+
+/// Simulate a single-block function with qubit arguments and H/X/Z/CX gates.
+/// Qubit arguments start in |0>. Measurement and other instructions are
+/// rejected rather than being silently omitted.
+pub fn simulate_function(
+    ctx: &lift_core::Context,
+    module: usize,
+    function: usize,
+) -> Result<StateVector, StateVectorError> {
+    use std::collections::HashMap;
+    let invalid = |message: &str| StateVectorError::InvalidIr(message.into());
+    lift_core::verifier::verify(ctx).map_err(|errors| {
+        StateVectorError::InvalidIr(format!("verification failed: {errors:?}"))
+    })?;
+    let func = ctx
+        .modules
+        .get(module)
+        .and_then(|m| m.functions.get(function))
+        .ok_or_else(|| invalid("function does not exist"))?;
+    let region = func
+        .body
+        .and_then(|key| ctx.regions.get(key))
+        .ok_or_else(|| invalid("function has no body"))?;
+    if region.blocks.len() != 1 {
+        return Err(invalid("only single-block functions are supported"));
+    }
+    let block = ctx
+        .blocks
+        .get(region.blocks[0])
+        .ok_or_else(|| invalid("missing block"))?;
+    let mut qubits = HashMap::new();
+    for (index, &arg) in block.args.iter().enumerate() {
+        let value = ctx
+            .values
+            .get(arg)
+            .ok_or_else(|| invalid("missing argument"))?;
+        if !ctx.is_qubit_type(value.ty) {
+            return Err(invalid("only qubit arguments are supported"));
+        }
+        qubits.insert(arg, index);
+    }
+    let mut state = StateVector::new(block.args.len())?;
+    let mut returned = false;
+    for &key in &block.ops {
+        let op = ctx
+            .ops
+            .get(key)
+            .ok_or_else(|| invalid("missing operation"))?;
+        if returned {
+            return Err(invalid("operation after return"));
+        }
+        let name = ctx.strings.resolve(op.name);
+        if name == "core.return" {
+            if op.inputs.iter().any(|input| !qubits.contains_key(input)) {
+                return Err(invalid("return contains an unavailable qubit"));
+            }
+            returned = true;
+            continue;
+        }
+        let arity = match name {
+            "quantum.h" | "quantum.x" | "quantum.z" => 1,
+            "quantum.cx" => 2,
+            _ => {
+                return Err(StateVectorError::InvalidIr(format!(
+                    "unsupported operation {name}"
+                )))
+            }
+        };
+        if op.inputs.len() != arity || op.results.len() != arity || !op.regions.is_empty() {
+            return Err(invalid("invalid gate arity or nested regions"));
+        }
+        let inputs = op
+            .inputs
+            .iter()
+            .map(|input| {
+                qubits
+                    .remove(input)
+                    .ok_or_else(|| invalid("gate uses an unavailable qubit"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        match name {
+            "quantum.h" => state.h(inputs[0])?,
+            "quantum.x" => state.x(inputs[0])?,
+            "quantum.z" => state.z(inputs[0])?,
+            "quantum.cx" => state.cx(inputs[0], inputs[1])?,
+            _ => unreachable!(),
+        }
+        for (&result, &index) in op.results.iter().zip(&inputs) {
+            let value = ctx
+                .values
+                .get(result)
+                .ok_or_else(|| invalid("missing gate result"))?;
+            if !ctx.is_qubit_type(value.ty) {
+                return Err(invalid("gate result is not a qubit"));
+            }
+            qubits.insert(result, index);
+        }
+    }
+    if !returned {
+        return Err(invalid("function has no return"));
+    }
+    Ok(state)
 }
 
 #[cfg(test)]

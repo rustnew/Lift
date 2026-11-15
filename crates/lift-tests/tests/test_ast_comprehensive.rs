@@ -478,3 +478,37 @@ fn verifier_allows_captures_in_nested_regions_of_the_same_function() {
     ctx.add_op_to_block(nested, inner);
     assert!(lift_core::verifier::verify(&ctx).is_ok());
 }
+
+#[test]
+fn simulates_the_bell_example_from_lift_ir() {
+    let ctx = parse_and_build(include_str!("../../../examples/quantum_bell.lif"));
+    let state = lift_quantum::simulate_function(&ctx, 0, 0).unwrap();
+    for (actual, expected) in state.probabilities().iter().zip([0.5, 0.0, 0.0, 0.5]) {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn quantum_optimisation_preserves_state_vector() {
+    use lift_core::pass::{AnalysisCache, Pass};
+    let mut ctx = parse_and_build(
+        r#"#dialect quantum
+module @m {
+    func @f(%q0: qubit, %q1: qubit) -> (qubit, qubit) {
+        %q2 = "quantum.h"(%q0) : (qubit) -> qubit
+        %q3 = "quantum.h"(%q2) : (qubit) -> qubit
+        %q4 = "quantum.x"(%q3) : (qubit) -> qubit
+        %q5, %q6 = "quantum.cx"(%q4, %q1) : (qubit, qubit) -> (qubit, qubit)
+        return %q5, %q6
+    }
+}"#,
+    );
+    let before = lift_quantum::simulate_function(&ctx, 0, 0).unwrap();
+    assert!(lift_opt::GateCancellation
+        .run(&mut ctx, &mut AnalysisCache::new())
+        .changed());
+    let after = lift_quantum::simulate_function(&ctx, 0, 0).unwrap();
+    for (a, b) in before.amplitudes().iter().zip(after.amplitudes()) {
+        assert!((a.re - b.re).abs() < 1e-12 && (a.im - b.im).abs() < 1e-12);
+    }
+}
