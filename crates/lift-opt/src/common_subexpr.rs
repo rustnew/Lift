@@ -13,7 +13,29 @@ pub struct CommonSubexprElimination;
 struct OpFingerprint {
     name: String,
     inputs: Vec<lift_core::values::ValueKey>,
+    result_types: Vec<lift_core::types::TypeId>,
     attrs_hash: String,
+}
+
+// In the absence of an effect interface, only explicitly known pure operations
+// may be merged. Unknown, stateful, quantum and hybrid operations are barriers.
+fn is_known_pure(name: &str) -> bool {
+    matches!(
+        name,
+        "core.constant"
+            | "tensor.constant"
+            | "tensor.add"
+            | "tensor.sub"
+            | "tensor.mul"
+            | "tensor.div"
+            | "tensor.neg"
+            | "tensor.matmul"
+            | "tensor.relu"
+            | "tensor.gelu"
+            | "tensor.silu"
+            | "tensor.sigmoid"
+            | "tensor.tanh"
+    )
 }
 
 impl Pass for CommonSubexprElimination {
@@ -39,15 +61,9 @@ impl Pass for CommonSubexprElimination {
             for &op_key in &op_list {
                 let fingerprint = match ctx.ops.get(op_key) {
                     Some(op) => {
-                        // Skip ops with side effects (measurement, store, etc.)
                         let name_str = ctx.strings.resolve(op.name).to_string();
-                        if name_str.contains("measure")
-                            || name_str.contains("store")
-                            || name_str.contains("send")
-                            || name_str.contains("receive")
-                            || name_str.contains("barrier")
-                            || name_str.contains("reset")
-                        {
+                        if !is_known_pure(&name_str) || !op.regions.is_empty() {
+                            seen.clear();
                             continue;
                         }
 
@@ -56,10 +72,20 @@ impl Pass for CommonSubexprElimination {
                             continue;
                         }
 
+                        let Some(result_types) = op
+                            .results
+                            .iter()
+                            .map(|r| ctx.values.get(*r).map(|v| v.ty))
+                            .collect::<Option<Vec<_>>>()
+                        else {
+                            continue;
+                        };
+
                         let attrs_str = format!("{:?}", op.attrs);
                         OpFingerprint {
                             name: name_str,
                             inputs: op.inputs.clone(),
+                            result_types,
                             attrs_hash: attrs_str,
                         }
                     }
@@ -136,5 +162,84 @@ impl Pass for CommonSubexprElimination {
 
     fn invalidates(&self) -> Vec<&str> {
         vec!["analysis"]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lift_core::attributes::Attributes;
+    use lift_core::location::Location;
+
+    fn op(
+        ctx: &mut Context,
+        block: lift_core::blocks::BlockKey,
+        name: &str,
+        inputs: Vec<lift_core::values::ValueKey>,
+        ty: lift_core::types::TypeId,
+    ) -> lift_core::values::ValueKey {
+        let dialect = name.split('.').next().unwrap();
+        let (key, results) = ctx.create_op(
+            name,
+            dialect,
+            inputs,
+            vec![ty],
+            Attributes::new(),
+            Location::unknown(),
+        );
+        ctx.add_op_to_block(block, key);
+        results[0]
+    }
+
+    #[test]
+    fn cse_keeps_operations_with_different_result_types() {
+        let mut ctx = Context::new();
+        let f32_ty = ctx.make_float_type(32);
+        let f64_ty = ctx.make_float_type(64);
+        let block = ctx.create_block();
+        let arg = ctx.create_block_arg(block, f32_ty);
+        let a = op(&mut ctx, block, "tensor.relu", vec![arg], f32_ty);
+        let b = op(&mut ctx, block, "tensor.relu", vec![arg], f64_ty);
+        assert_eq!(
+            CommonSubexprElimination.run(&mut ctx, &mut AnalysisCache::new()),
+            PassResult::Unchanged
+        );
+        assert!(ctx.values.contains_key(a) && ctx.values.contains_key(b));
+    }
+
+    #[test]
+    fn cse_never_eliminates_calls_or_unknown_operations() {
+        let mut ctx = Context::new();
+        let ty = ctx.make_float_type(32);
+        let block = ctx.create_block();
+        for name in ["core.call", "custom.random"] {
+            op(&mut ctx, block, name, vec![], ty);
+            op(&mut ctx, block, name, vec![], ty);
+        }
+        assert_eq!(
+            CommonSubexprElimination.run(&mut ctx, &mut AnalysisCache::new()),
+            PassResult::Unchanged
+        );
+        assert_eq!(ctx.blocks[block].ops.len(), 4);
+    }
+
+    #[test]
+    fn cse_still_eliminates_identical_pure_expressions() {
+        let mut ctx = Context::new();
+        let ty = ctx.make_float_type(32);
+        let block = ctx.create_block();
+        let arg = ctx.create_block_arg(block, ty);
+        let a = op(&mut ctx, block, "tensor.relu", vec![arg], ty);
+        let b = op(&mut ctx, block, "tensor.relu", vec![arg], ty);
+        let user = op(&mut ctx, block, "tensor.add", vec![a, b], ty);
+        assert_eq!(
+            CommonSubexprElimination.run(&mut ctx, &mut AnalysisCache::new()),
+            PassResult::Changed
+        );
+        assert!(!ctx.values.contains_key(b));
+        let lift_core::values::DefSite::OpResult { op: user_op, .. } = ctx.values[user].def else {
+            panic!("expected operation result")
+        };
+        assert_eq!(ctx.ops[user_op].inputs, vec![a, a]);
     }
 }
