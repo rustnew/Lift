@@ -41,21 +41,21 @@ way to reason about them.
    quantum control flow remains outside the verified subset.
 4. **Analysis before execution** — estimate FLOPs, memory traffic, live
    tensor storage and circuit costs. Warnings identify incomplete estimates;
-   callers can use the library's budget-checking APIs.
+   the optimizer enforces configured static budgets before writing output.
 5. **Configurable pipelines** — `.lith` files select optimisation passes and
-   device settings. Not every configuration field is enforced by every CLI command.
+   device settings. Configured budgets are checked by `optimise`; target precision, shots and other metadata are not hardware execution controls.
 
 ## Key Features
 
 - **179 declared operations** — 110 tensor, 48 quantum and 21 hybrid names. This catalog describes representable operations; it is not a count of executable kernels or complete semantic contracts.
 - **13 optimisation passes** with preset `O0`–`O3` pipelines, explicit-pass override, and per-pass enable/disable
 - **Verification and rollback** — SSA and function boundaries, interner handles, qubit resources, dialect arities and selected tensor shape/type contracts; managed passes restore the context after a failure
-- **Reference quantum transformations** — provider-specific gate decomposition and BFS-based SWAP routing over declared wires; no QPU execution is implied
+- **Reference quantum transformations** — restricted native gate decomposition (unsupported targets fail) and BFS-based SWAP routing over declared wires; no QPU execution is implied
 - **Non-adjacent gate cancellation, rotation merging, and generic tensor fusion**
 - **Checked CPU LLVM and binary ONNX exports** for a documented tensor subset; experimental OpenQASM formatting
 - **Cost modelling and performance prediction** — roofline analysis, GPU/QPU device profiles, energy/carbon estimation
 - **Programmatic model generation** — a `ModelBuilder` Rust API and a `lift-codegen` binary for defining models in code
-- **Ideal CPU quantum simulation** — a state-vector reference API for up to 20 qubits; IR execution currently supports H, X, Z and CX gates
+- **Ideal CPU quantum simulation** — a state-vector reference API for up to 20 qubits; IR execution currently supports H, X, Z, RZ and CX gates
 - **Restricted ONNX import** — static FP32 protobuf-JSON graphs containing MatMul, Add and Relu; unsupported graphs fail explicitly
 
 ## Architecture
@@ -176,11 +176,11 @@ merged implementation revision. Update the pin deliberately when upgrading.
 
 ```toml
 [dependencies]
-lift-core   = { git = "https://github.com/rustnew/Lift.git", rev = "e2cc121b31dae96669bdf25bf4f06c3c4a1440a6" }
-lift-ast    = { git = "https://github.com/rustnew/Lift.git", rev = "e2cc121b31dae96669bdf25bf4f06c3c4a1440a6" }
-lift-tensor = { git = "https://github.com/rustnew/Lift.git", rev = "e2cc121b31dae96669bdf25bf4f06c3c4a1440a6" }
-lift-opt    = { git = "https://github.com/rustnew/Lift.git", rev = "e2cc121b31dae96669bdf25bf4f06c3c4a1440a6" }
-lift-export = { git = "https://github.com/rustnew/Lift.git", rev = "e2cc121b31dae96669bdf25bf4f06c3c4a1440a6" }
+lift-core   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-ast    = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-tensor = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-opt    = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-export = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
 ```
 
 ```rust
@@ -256,8 +256,8 @@ the full pipeline end-to-end:
 
 ```bash
 cargo build --workspace --locked
-cargo test --workspace --locked       # 601 Rust tests
-bash examples/validate_all.sh         # 84 smoke/capability checks
+cargo test --workspace --locked       # 618 Rust tests
+bash examples/validate_all.sh         # 85 smoke/capability checks
 ```
 
 For numerical backend checks, use Linux with Clang, the GNU linker and Python
@@ -267,7 +267,7 @@ ONNX models also pass through the official checker and ONNX Runtime.
 ```bash
 python3.12 -m venv /tmp/lift-backend-venv
 /tmp/lift-backend-venv/bin/python -m pip install -r tests/backend-requirements.txt
-/tmp/lift-backend-venv/bin/python scripts/validate_backends.py   # 13 methods, 40 primitive/dtype subcases
+/tmp/lift-backend-venv/bin/python scripts/validate_backends.py   # 14 methods, 40 primitive/dtype subcases
 ```
 
 Rust CI covers Linux, Windows and macOS, plus Rust 1.80.1 on Linux. Backend

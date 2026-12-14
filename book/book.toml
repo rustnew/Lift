@@ -1,10 +1,11 @@
 [book]
-title = "LIFT — Language for Intelligent Frameworks and Technologies"
+title = "LIFT — AI and Quantum Intermediate Representation"
 authors = ["LIFT Framework Contributors"]
 language = "en"
 description = "Unified intermediate representation for AI and quantum computing."
 
 [output.html]
+site-url = "/Lift/"
 no-section-label = true
 git-repository-url = "https://github.com/rustnew/Lift"
 edit-url-template = "https://github.com/rustnew/Lift/edit/main/{path}"

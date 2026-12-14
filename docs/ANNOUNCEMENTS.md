@@ -1,174 +1,44 @@
-# LIFT — Community Announcements
+# LIFT — Accurate Project Description
 
-Ready-to-post announcement texts for each community channel. Each is tuned to
-the platform's tone and audience. Replace the placeholder links if needed.
+These templates describe the source checkout. Before publishing an announcement,
+verify the referenced revision, release contents and CI. No announcement is sent
+by maintaining this file.
 
-**Key facts** (verified):
-- 13 crates on crates.io (v0.4.8), docs on docs.rs
-- 110 tensor ops, 48 quantum gates, 21 hybrid ops
-- 13 optimisation passes, O0–O3 pipelines
-- 3 backends: LLVM IR, ONNX (opset 21), OpenQASM 3.0
-- Docs book: https://rustnew.github.io/Lift/
+## Short description
 
----
+LIFT is an experimental Rust compiler framework with a shared SSA intermediate
+representation for tensor, quantum and hybrid programs. It provides parsing,
+verification, managed optimization passes and static cost analysis. A documented
+CPU tensor subset exports executable LLVM IR and standard ONNX models, tested
+against independent numerical references.
 
-## Reddit — r/rust (showcase)
+## Technical description
 
-**Title:** LIFT — a unified compiler framework for AI and quantum computing in Rust
+The catalogs contain 110 tensor, 48 quantum and 21 hybrid operation names. These
+are representable operations, not executable kernel counts. The 13 named passes
+have different support boundaries. Quantization adds metadata; FlashAttention
+rewrites IR; neither supplies an executable optimized kernel in the current
+backends.
 
-**Body:**
+The ideal CPU quantum reference simulator supports up to 20 qubits and a limited
+IR gate subset (H, X, Z, RZ and CX). Quantum/hybrid contracts check supported
+operand/result conventions. Kraus channels are validated and their fidelity is
+computed from operators. Static noise/device/QEC models do not replace a noisy
+circuit simulator or measured hardware behavior. Native lowering returns an
+error when it cannot satisfy the selected provider basis.
 
-I've been building **LIFT**, a compiler framework that treats AI and quantum
-computing as one problem instead of two.
+CLI optimization checks configured static budgets before writing output and
+refuses incomplete estimates. This does not establish runtime resource usage.
+PyTorch FX/OpenQASM import, general binary ONNX import, GPU/QPU execution and
+full hybrid training are not implemented execution paths.
 
-The core idea: a single SSA intermediate representation where tensor ops,
-quantum gates, and classical-quantum hybrids are equal citizens. So you can
-optimise a hybrid VQE/QAOA workload and a transformer model in the same
-pipeline, with the same passes.
+## Evidence to link
 
-What it does today:
-- **110 tensor ops** — attention (Flash/Paged/GQA), MoE, quantisation, GNN, diffusion
-- **48 quantum gates** — with noise models, Kraus channels, QEC codes
-- **13 optimisation passes** — tensor fusion, FlashAttention replacement, gate
-  cancellation, noise-aware scheduling, qubit routing (SWAP + BFS), gate decomposition
-- **O0–O3 pipelines** with per-pass control
-- **3 backends** — LLVM IR, ONNX (opset 21), OpenQASM 3.0
-- **Cost modelling** — FLOPs, memory, energy, roofline prediction *before* hardware runs
+- [Capability boundaries](CAPABILITIES.md)
+- [Executable CPU subset and ABI](PRODUCTION-SUBSET.md)
+- [Quantum/documentation stabilization](QUANTUM-STABILIZATION.md)
+- The repository CI and numerical backend validation suite
 
-It's published as 13 crates on crates.io, with full docs.
-
-- GitHub: https://github.com/rustnew/Lift
-- crates.io: https://crates.io/crates/lift-core
-- docs.rs: https://docs.rs/lift-core
-- Docs book: https://rustnew.github.io/Lift/
-
-Happy to hear feedback — especially from anyone working on MLIR, TVM, or
-quantum compilers. The roadmap (simulator, importers, real LLVM lowering) is
-open for contributions.
-
----
-
-## Reddit — r/QuantumComputing
-
-**Title:** LIFT — a Rust compiler that unifies AI tensor and quantum circuit compilation
-
-**Body:**
-
-Sharing a project I've been working on: **LIFT**, a compiler framework with a
-single SSA IR that spans tensor operations *and* quantum gates.
-
-For the quantum side, it includes:
-- 48 quantum gates with noise models, Kraus channels, and QEC codes
-- Noise-aware scheduling — the compiler reasons about T1/T2/fidelity at every stage
-- Linear qubit types — the no-cloning theorem is enforced at compile time
-- Qubit layout mapping and real qubit routing (SWAP + BFS)
-- Hardware-native gate decomposition (IBM, Rigetti, IonQ, Quantinuum)
-- OpenQASM 3.0 export
-
-The differentiator: because AI tensors and quantum gates share one IR, hybrid
-classical-quantum workloads (VQE, QAOA, quantum chemistry) can be optimised
-jointly with the classical parts.
-
-- GitHub: https://github.com/rustnew/Lift
-- crates.io: https://crates.io/crates/lift-core
-- Docs: https://rustnew.github.io/Lift/
-
-The state-vector simulator and importers (Qiskit, OpenQASM) are on the roadmap.
-
----
-
-## Reddit — r/MachineLearning
-
-**Title:** [P] LIFT — a Rust compiler framework for AI and quantum workloads
-
-**Body:**
-
-I've been working on **LIFT**, a compiler framework that unifies AI and quantum
-computation under one SSA intermediate representation.
-
-The ML-relevant parts:
-- 110 tensor ops including attention (Flash/Paged/GQA), MoE, quantisation, GNN, diffusion
-- 13 optimisation passes including tensor fusion and FlashAttention replacement
-- Cost modelling: FLOPs, peak memory, energy, and roofline prediction computed
-  before hardware runs — budget violations halt compilation with suggestions
-- ONNX (opset 21) export for PyTorch/TensorFlow/TensorRT interop
-
-It's written in Rust and published as 13 crates.
-
-- GitHub: https://github.com/rustnew/Lift
-- crates.io: https://crates.io/crates/lift-core
-- Docs: https://rustnew.github.io/Lift/
-
-The tensor interpreter (numpy-like execution) and real LLVM lowering are on
-the roadmap. Feedback welcome.
-
----
-
-## Hacker News — Show HN
-
-**Title:** Show HN: LIFT — a unified compiler for AI and quantum computing
-
-**Body:**
-
-I've been working on a compiler framework that treats AI and quantum computing
-as a single problem. LIFT uses one SSA intermediate representation where tensor
-ops, quantum gates, and classical-quantum hybrids are all first-class.
-
-Why this matters: hybrid workloads (VQE, QAOA, quantum chemistry) need both
-classical and quantum compilation, but today they live in separate toolchains
-with separate IRs. LIFT lets you optimise them together.
-
-Current state:
-- 110 tensor ops, 48 quantum gates, 21 hybrid ops
-- 13 optimisation passes, O0–O3 pipelines
-- Noise-aware scheduling + linear qubit types (no-cloning enforced at compile time)
-- Cost modelling before hardware runs (FLOPs, memory, energy, roofline)
-- LLVM IR / ONNX / OpenQASM 3.0 backends
-- 13 crates on crates.io, MIT licensed
-
-Written in Rust. Docs: https://rustnew.github.io/Lift/
-
-The roadmap (state-vector simulator, importers, real LLVM lowering) is open.
-Would love feedback from compiler folks — especially anyone who's worked with
-MLIR or quantum transpilers.
-
----
-
-## This Week in Rust — submission
-
-**Title:** LIFT: a unified compiler framework for AI and quantum computing
-
-**Body:**
-
-[LIFT](https://github.com/rustnew/Lift) is a Rust compiler framework with a
-single SSA intermediate representation spanning tensor operations, quantum
-gates, and classical-quantum hybrids. It ships 13 optimisation passes, O0–O3
-pipelines, cost modelling, and LLVM IR / ONNX / OpenQASM 3.0 backends across 13
-crates on [crates.io](https://crates.io/crates/lift-core).
-
----
-
-## users.rust-lang.org — Announcements
-
-**Title:** LIFT — a unified compiler framework for AI and quantum computing
-
-**Body:**
-
-I'm announcing **LIFT**, a Rust compiler framework that unifies AI and quantum
-computation under a single SSA intermediate representation.
-
-Highlights:
-- 110 tensor ops, 48 quantum gates, 21 hybrid ops
-- 13 optimisation passes, O0–O3 pipelines
-- Noise-aware scheduling and linear qubit types
-- Cost modelling (FLOPs, memory, energy, roofline) before hardware runs
-- LLVM IR / ONNX / OpenQASM 3.0 backends
-- 13 crates on crates.io, MIT licensed
-
-Links:
-- GitHub: https://github.com/rustnew/Lift
-- crates.io: https://crates.io/crates/lift-core
-- docs.rs: https://docs.rs/lift-core
-- Docs book: https://rustnew.github.io/Lift/
-
-Contributions welcome — see CONTRIBUTING.md.
+Avoid quantified speedup/cost-saving promises, claims of production-ready quantum
+execution, or claims that all catalog operations are implemented kernels. Publish
+measurements only with a reproducible workload and the precise revision tested.

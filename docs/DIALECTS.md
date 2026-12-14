@@ -1,3 +1,7 @@
+> Operation reference for representation and verification. Catalog membership
+> does not imply an executable kernel. See [CAPABILITIES.md](CAPABILITIES.md)
+> and [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md) before selecting a backend.
+
 # LIFT Dialect Reference — Complete Guide
 
 **The definitive reference for every dialect, type, operation, and syntax rule in LIFT.**
@@ -833,22 +837,22 @@ All take 2 qubits, return 2 qubits: `%a, %b = "quantum.gate"(%q0, %q1) : (qubit,
 %e, %f, %g = "quantum.mcz"(%q4, %q5, %q6) : (qubit, qubit, qubit) -> (qubit, qubit, qubit)
 ```
 
-## 3.7 Measurement and Control (8)
+## 3.7 Measurement and Control
 
 | Operation | Syntax | In | Out | Description |
 |-----------|--------|------|-----|-------------|
-| Measure | `"quantum.measure"` | 1 qubit | qubit | Measure qubit |
-| MeasureAll | `"quantum.measure_all"` | N | N | Measure all |
+| Measure | `"quantum.measure"` | 1 qubit | bit | Measure qubit |
+| MeasureAll | `"quantum.measure_all"` | N qubits | N bits | Measure all |
 | Reset | `"quantum.reset"` | 1 qubit | qubit | Reset to \|0> |
-| Barrier | `"quantum.barrier"` | N | — | Prevent reordering |
-| Init | `"quantum.init"` | 1 qubit | qubit | Initialise register |
-| Delay | `"quantum.delay"` | — | — | Time delay |
+| Barrier | `"quantum.barrier"` | N qubits | N qubits | Prevent reordering |
+| Init | `"quantum.init"` | none | qubit | Initialise register |
+| Delay | `"quantum.delay"` | N qubits | N qubits | Requires duration_ns |
 | VirtualRZ | `"quantum.virtual_rz"` | 1 qubit | qubit | Zero-cost virtual Z |
-| IfElse | `"quantum.if_else"` | — | — | Classical conditional |
-| ParamGate | `"quantum.param_gate"` | — | — | Generic parameterised gate |
+| IfElse | `"quantum.if_else"` | — | — | Unsupported semantic wrapper |
+| ParamGate | `"quantum.param_gate"` | — | — | Unsupported semantic wrapper |
 
 ```
-%m = "quantum.measure"(%q0) : (qubit) -> qubit
+%m = "quantum.measure"(%q0) : (qubit) -> bit
 %r = "quantum.reset"(%q0) : (qubit) -> qubit
 %q1 = "quantum.virtual_rz"(%q0) {angle = 0.785} : (qubit) -> qubit
 ```
@@ -1151,9 +1155,8 @@ module @medical_hybrid {
     func @classify(
         %img: tensor<1x1x28x28xf32>,
         %conv_w: tensor<16x1x3x3xf32>,
-        %fc_w: tensor<784x4xf32>,
-        %fc_b: tensor<4xf32>,
-        %q0: qubit, %q1: qubit, %q2: qubit, %q3: qubit
+        %fc_w: tensor<16x4xf32>,
+        %fc_b: tensor<4xf32>
     ) -> tensor<1x2xf32> {
         // Classical preprocessing: CNN feature extraction
         %feat = "tensor.conv2d"(%img, %conv_w) : (tensor<1x1x28x28xf32>, tensor<16x1x3x3xf32>) -> tensor<1x16x26x26xf32>
@@ -1189,8 +1192,7 @@ module @medical_hybrid {
 
 module @vqe_molecule {
     func @energy_estimation(
-        %params: tensor<1x16xf32>,
-        %q0: qubit, %q1: qubit, %q2: qubit, %q3: qubit
+        %params: tensor<1x16xf32>
     ) -> tensor<1xf32> {
         // Encode parameters into quantum state
         %encoded = "hybrid.encode"(%params) {strategy = "amplitude"} : (tensor<1x16xf32>) -> qubit
@@ -1220,7 +1222,7 @@ module @qaoa_portfolio {
     func @optimise(
         %gamma: tensor<1xf32>,
         %beta: tensor<1xf32>,
-        %q0: qubit, %q1: qubit, %q2: qubit, %q3: qubit, %q4: qubit
+        %q0: qubit
     ) -> tensor<1xf32> {
         // QAOA layer with problem-specific parameters
         %q_out = "hybrid.qaoa_layer"(%q0) {gamma = 0.5, beta = 0.3} : (qubit) -> qubit
@@ -1240,7 +1242,13 @@ module @qaoa_portfolio {
 
 # Part V — Configuration (`.lith` Files)
 
-The `.lith` file controls compilation, optimisation, budgets, and hardware targeting. It uses a simple INI format.
+The `.lith` file selects optimization passes and static budgets using INI syntax.
+`optimise` enforces configured budgets before writing output. Time estimates
+require an A100/H100 profile; unknown estimates fail rather than bypass a limit.
+Target backend/precision, simulation switches, shots and mitigation settings are
+metadata unless an explicitly documented consumer uses them; they do not start
+GPU/QPU execution. O3 can introduce experimental ops that executable exporters
+reject. Use O2 for the qualified CPU tensor pipeline.
 
 ## 5.1 File Format
 
@@ -1412,7 +1420,7 @@ max_memory_bytes = 16000000000
 max_time_ms = 50.0
 
 [optimisation]
-level = O3
+level = O2
 max_iterations = 20
 
 [simulation]
@@ -1493,10 +1501,10 @@ precision = fp16
 
 [budget]
 max_memory_bytes = 500000000
-max_time_ms = 30.0
+# ARM runtime time is not modeled; measure latency on the device.
 
 [optimisation]
-level = O3
+level = O2
 max_iterations = 30
 
 [simulation]
@@ -1563,7 +1571,7 @@ module @cnn {
         %img: tensor<1x3x224x224xf32>,
         %conv1_w: tensor<64x3x7x7xf32>,
         %bn_s: tensor<64xf32>, %bn_b: tensor<64xf32>, %bn_m: tensor<64xf32>,
-        %fc_w: tensor<1024x1000xf32>, %fc_b: tensor<1000xf32>
+        %fc_w: tensor<64x1000xf32>, %fc_b: tensor<1000xf32>
     ) -> tensor<1x1000xf32> {
         // Conv + BatchNorm + ReLU (fused)
         %c1 = "tensor.fused_conv_batchnorm_relu"(%img, %conv1_w, %bn_s, %bn_b, %bn_m) : (tensor<1x3x224x224xf32>, tensor<64x3x7x7xf32>, tensor<64xf32>, tensor<64xf32>, tensor<64xf32>) -> tensor<1x64x112x112xf32>
@@ -1601,13 +1609,15 @@ module @gnn {
 }
 ```
 
-### Quantum only — Quantum Teleportation
+### Quantum only — Bell measurement stage of teleportation
+
+This stops before conditional corrections; it is not a complete teleportation protocol.
 
 ```
 #dialect quantum
 
 module @teleportation {
-    func @teleport(%psi: qubit, %q1: qubit, %q2: qubit) -> (qubit, qubit, qubit) {
+    func @teleport(%psi: qubit, %q1: qubit, %q2: qubit) -> (bit, bit, qubit) {
         // Create Bell pair between q1 and q2
         %a = "quantum.h"(%q1) : (qubit) -> qubit
         %b, %c = "quantum.cx"(%a, %q2) : (qubit, qubit) -> (qubit, qubit)
@@ -1617,8 +1627,8 @@ module @teleportation {
         %f = "quantum.h"(%d) : (qubit) -> qubit
 
         // Measure
-        %m1 = "quantum.measure"(%f) : (qubit) -> qubit
-        %m2 = "quantum.measure"(%e) : (qubit) -> qubit
+        %m1 = "quantum.measure"(%f) : (qubit) -> bit
+        %m2 = "quantum.measure"(%e) : (qubit) -> bit
 
         return %m1, %m2, %c
     }
@@ -1665,8 +1675,7 @@ module @hybrid_classifier {
     func @forward(
         %img: tensor<1x1x28x28xf32>,
         %w1: tensor<16x1x5x5xf32>,
-        %w2: tensor<256x4xf32>, %b2: tensor<4xf32>,
-        %q0: qubit, %q1: qubit, %q2: qubit, %q3: qubit
+        %w2: tensor<256x4xf32>, %b2: tensor<4xf32>
     ) -> tensor<1x2xf32> {
 
         // ──── Stage 1: Classical (tensor dialect) ────
@@ -1703,8 +1712,7 @@ module @hybrid_classifier {
 module @drug_discovery {
     func @screen_molecule(
         %atoms: tensor<50x16xf32>,
-        %bonds: tensor<50x50xf32>,
-        %q0: qubit, %q1: qubit, %q2: qubit, %q3: qubit
+        %bonds: tensor<50x50xf32>
     ) -> tensor<1xf32> {
 
         // Stage 1: GNN feature extraction
@@ -1738,8 +1746,7 @@ module @drug_discovery {
 module @quantum_finance {
     func @optimise_portfolio(
         %returns: tensor<1x10xf32>,
-        %covariance: tensor<10x10xf32>,
-        %q0: qubit, %q1: qubit, %q2: qubit, %q3: qubit, %q4: qubit
+        %covariance: tensor<10x10xf32>
     ) -> tensor<1x5xf32> {
 
         // Classical: compute expected returns
@@ -1778,7 +1785,7 @@ module @full_pipeline {
 
     // Classical preprocessing function
     func @preprocess(%img: tensor<1x3x224x224xf32>, %w: tensor<64x3x7x7xf32>) -> tensor<1x64xf32> {
-        %c = "tensor.conv2d"(%img, %w) : (tensor<1x3x224x224xf32>, tensor<64x3x7x7xf32>) -> tensor<1x64x112x112xf32>
+        %c = "tensor.conv2d"(%img, %w) {stride = 2, padding = 3} : (tensor<1x3x224x224xf32>, tensor<64x3x7x7xf32>) -> tensor<1x64x112x112xf32>
         %a = "tensor.relu"(%c) : (tensor<1x64x112x112xf32>) -> tensor<1x64x112x112xf32>
         %p = "tensor.global_avgpool"(%a) : (tensor<1x64x112x112xf32>) -> tensor<1x64x1x1xf32>
         %f = "tensor.reshape"(%p) : (tensor<1x64x1x1xf32>) -> tensor<1x64xf32>
@@ -1796,8 +1803,7 @@ module @full_pipeline {
 
     // Hybrid pipeline function
     func @classify(
-        %features: tensor<1x4xf32>,
-        %q0: qubit, %q1: qubit
+        %features: tensor<1x4xf32>
     ) -> tensor<1x2xf32> {
         %encoded = "hybrid.encode"(%features) {strategy = "angle"} : (tensor<1x4xf32>) -> qubit
         %processed = "hybrid.vqc_layer"(%encoded) {ansatz = "hardware_efficient", layers = 2} : (qubit) -> qubit
@@ -1945,206 +1951,200 @@ Common mistakes and how to avoid them:
 
 ---
 
-# Appendix — Complete Operation Index
+# Appendix — Declared Operation Index
 
-## A.1 All Tensor Operations (96)
+These are operation names, not a count of executable kernels.
 
-| # | Category | Syntax |
-|---|----------|--------|
-| 1 | Arithmetic | `tensor.add` |
-| 2 | Arithmetic | `tensor.sub` |
-| 3 | Arithmetic | `tensor.mul` |
-| 4 | Arithmetic | `tensor.div` |
-| 5 | Arithmetic | `tensor.neg` |
-| 6 | Arithmetic | `tensor.matmul` |
-| 7 | Arithmetic | `tensor.linear` |
-| 8 | Arithmetic | `tensor.conv2d` |
-| 9 | Arithmetic | `tensor.embedding` |
-| 10 | Activation | `tensor.relu` |
-| 11 | Activation | `tensor.gelu` |
-| 12 | Activation | `tensor.silu` |
-| 13 | Activation | `tensor.sigmoid` |
-| 14 | Activation | `tensor.softmax` |
-| 15 | Activation | `tensor.tanh` |
-| 16 | Activation | `tensor.leaky_relu` |
-| 17 | Activation | `tensor.elu` |
-| 18 | Activation | `tensor.mish` |
-| 19 | Activation | `tensor.hard_swish` |
-| 20 | Activation | `tensor.hard_sigmoid` |
-| 21 | Normalisation | `tensor.layernorm` |
-| 22 | Normalisation | `tensor.rmsnorm` |
-| 23 | Normalisation | `tensor.batchnorm` |
-| 24 | Normalisation | `tensor.groupnorm` |
-| 25 | Normalisation | `tensor.instancenorm` |
-| 26 | Shape | `tensor.reshape` |
-| 27 | Shape | `tensor.transpose` |
-| 28 | Shape | `tensor.concat` |
-| 29 | Shape | `tensor.split` |
-| 30 | Shape | `tensor.gather` |
-| 31 | Shape | `tensor.scatter` |
-| 32 | Shape | `tensor.squeeze` |
-| 33 | Shape | `tensor.unsqueeze` |
-| 34 | Shape | `tensor.permute` |
-| 35 | Shape | `tensor.expand` |
-| 36 | Shape | `tensor.slice` |
-| 37 | Shape | `tensor.pad` |
-| 38 | Shape | `tensor.tile` |
-| 39 | Attention | `tensor.attention` |
-| 40 | Attention | `tensor.multi_head_attention` |
-| 41 | Attention | `tensor.multi_query_attention` |
-| 42 | Attention | `tensor.grouped_query_attention` |
-| 43 | Attention | `tensor.flash_attention` |
-| 44 | Attention | `tensor.sliding_window_attention` |
-| 45 | Attention | `tensor.cross_attention` |
-| 46 | Attention | `tensor.paged_attention` |
-| 47 | Convolution | `tensor.conv1d` |
-| 48 | Convolution | `tensor.conv3d` |
-| 49 | Convolution | `tensor.conv_transpose2d` |
-| 50 | Convolution | `tensor.depthwise_conv2d` |
-| 51 | Convolution | `tensor.dilated_conv2d` |
-| 52 | Pooling | `tensor.maxpool2d` |
-| 53 | Pooling | `tensor.avgpool2d` |
-| 54 | Pooling | `tensor.adaptive_avgpool2d` |
-| 55 | Pooling | `tensor.global_avgpool` |
-| 56 | Recurrent | `tensor.lstm_cell` |
-| 57 | Recurrent | `tensor.gru_cell` |
-| 58 | Recurrent | `tensor.rnn_cell` |
-| 59 | Math | `tensor.einsum` |
-| 60 | Math | `tensor.fft` |
-| 61 | Math | `tensor.ifft` |
-| 62 | Math | `tensor.svd` |
-| 63 | Math | `tensor.eig` |
-| 64 | Math | `tensor.solve` |
-| 65 | Math | `tensor.topk` |
-| 66 | Math | `tensor.sort` |
-| 67 | Math | `tensor.cumsum` |
-| 68 | Math | `tensor.where` |
-| 69 | Math | `tensor.clamp` |
-| 70 | Sparse | `tensor.sparse_matmul` |
-| 71 | Sparse | `tensor.sparse_embedding` |
-| 72 | Quantisation | `tensor.quantize` |
-| 73 | Quantisation | `tensor.dequantize` |
-| 74 | Quantisation | `tensor.quantize_int4` |
-| 75 | Quantisation | `tensor.dequantize_int4` |
-| 76 | Quantisation | `tensor.quantize_fp8` |
-| 77 | Quantisation | `tensor.dequantize_fp8` |
-| 78 | Generative | `tensor.unet_down_block` |
-| 79 | Generative | `tensor.unet_up_block` |
-| 80 | Generative | `tensor.timestep_embedding` |
-| 81 | GNN | `tensor.gnn_message_passing` |
-| 82 | GNN | `tensor.gnn_global_pooling` |
-| 83 | MoE | `tensor.moe_dispatch` |
-| 84 | MoE | `tensor.moe_combine` |
-| 85 | Constants | `tensor.constant` |
-| 86 | Constants | `tensor.zeros` |
-| 87 | Constants | `tensor.ones` |
-| 88 | Constants | `tensor.arange` |
-| 89 | Constants | `tensor.full` |
-| 90 | Memory | `tensor.checkpoint` |
-| 91 | Memory | `tensor.offload` |
-| 92 | Memory | `tensor.grad_accumulate` |
-| 93 | Gradient | `tensor.grad_matmul` |
-| 94 | Gradient | `tensor.grad_relu` |
-| 95 | Gradient | `tensor.grad_softmax` |
-| 96 | Gradient | `tensor.grad_layernorm` |
-| 97 | Gradient | `tensor.grad_attention` |
-| 98 | Gradient | `tensor.grad_conv2d` |
-| 99 | Gradient | `tensor.grad_linear` |
-| 100 | Gradient | `tensor.grad_gelu` |
-| 101 | Parallelism | `tensor.parallel_split` |
-| 102 | Parallelism | `tensor.parallel_allreduce` |
-| 103 | Parallelism | `tensor.pipeline_send` |
-| 104 | Parallelism | `tensor.pipeline_receive` |
-| 105 | Fused | `tensor.fused_matmul_bias_relu` |
-| 106 | Fused | `tensor.fused_matmul_bias` |
-| 107 | Fused | `tensor.fused_linear_gelu` |
-| 108 | Fused | `tensor.fused_attention_layernorm` |
-| 109 | Fused | `tensor.fused_linear_silu` |
-| 110 | Fused | `tensor.fused_conv_batchnorm_relu` |
+## Tensor operations (110)
 
-## A.2 All Quantum Operations (50+)
+| # | Operation |
+| --- | --- |
+| 1 | `tensor.add` |
+| 2 | `tensor.sub` |
+| 3 | `tensor.mul` |
+| 4 | `tensor.div` |
+| 5 | `tensor.neg` |
+| 6 | `tensor.matmul` |
+| 7 | `tensor.linear` |
+| 8 | `tensor.conv2d` |
+| 9 | `tensor.embedding` |
+| 10 | `tensor.relu` |
+| 11 | `tensor.gelu` |
+| 12 | `tensor.silu` |
+| 13 | `tensor.sigmoid` |
+| 14 | `tensor.softmax` |
+| 15 | `tensor.tanh` |
+| 16 | `tensor.leaky_relu` |
+| 17 | `tensor.elu` |
+| 18 | `tensor.mish` |
+| 19 | `tensor.hard_swish` |
+| 20 | `tensor.hard_sigmoid` |
+| 21 | `tensor.layernorm` |
+| 22 | `tensor.rmsnorm` |
+| 23 | `tensor.batchnorm` |
+| 24 | `tensor.groupnorm` |
+| 25 | `tensor.instancenorm` |
+| 26 | `tensor.reshape` |
+| 27 | `tensor.transpose` |
+| 28 | `tensor.concat` |
+| 29 | `tensor.split` |
+| 30 | `tensor.gather` |
+| 31 | `tensor.scatter` |
+| 32 | `tensor.squeeze` |
+| 33 | `tensor.unsqueeze` |
+| 34 | `tensor.permute` |
+| 35 | `tensor.expand` |
+| 36 | `tensor.slice` |
+| 37 | `tensor.pad` |
+| 38 | `tensor.tile` |
+| 39 | `tensor.constant` |
+| 40 | `tensor.zeros` |
+| 41 | `tensor.ones` |
+| 42 | `tensor.arange` |
+| 43 | `tensor.full` |
+| 44 | `tensor.attention` |
+| 45 | `tensor.multi_head_attention` |
+| 46 | `tensor.multi_query_attention` |
+| 47 | `tensor.grouped_query_attention` |
+| 48 | `tensor.flash_attention` |
+| 49 | `tensor.sliding_window_attention` |
+| 50 | `tensor.cross_attention` |
+| 51 | `tensor.paged_attention` |
+| 52 | `tensor.moe_dispatch` |
+| 53 | `tensor.moe_combine` |
+| 54 | `tensor.conv1d` |
+| 55 | `tensor.conv3d` |
+| 56 | `tensor.conv_transpose2d` |
+| 57 | `tensor.depthwise_conv2d` |
+| 58 | `tensor.dilated_conv2d` |
+| 59 | `tensor.maxpool2d` |
+| 60 | `tensor.avgpool2d` |
+| 61 | `tensor.adaptive_avgpool2d` |
+| 62 | `tensor.global_avgpool` |
+| 63 | `tensor.lstm_cell` |
+| 64 | `tensor.gru_cell` |
+| 65 | `tensor.rnn_cell` |
+| 66 | `tensor.einsum` |
+| 67 | `tensor.fft` |
+| 68 | `tensor.ifft` |
+| 69 | `tensor.svd` |
+| 70 | `tensor.eig` |
+| 71 | `tensor.solve` |
+| 72 | `tensor.topk` |
+| 73 | `tensor.sort` |
+| 74 | `tensor.cumsum` |
+| 75 | `tensor.where` |
+| 76 | `tensor.clamp` |
+| 77 | `tensor.sparse_matmul` |
+| 78 | `tensor.sparse_embedding` |
+| 79 | `tensor.quantize` |
+| 80 | `tensor.dequantize` |
+| 81 | `tensor.quantize_int4` |
+| 82 | `tensor.dequantize_int4` |
+| 83 | `tensor.quantize_fp8` |
+| 84 | `tensor.dequantize_fp8` |
+| 85 | `tensor.unet_down_block` |
+| 86 | `tensor.unet_up_block` |
+| 87 | `tensor.timestep_embedding` |
+| 88 | `tensor.gnn_message_passing` |
+| 89 | `tensor.gnn_global_pooling` |
+| 90 | `tensor.checkpoint` |
+| 91 | `tensor.offload` |
+| 92 | `tensor.grad_accumulate` |
+| 93 | `tensor.grad_matmul` |
+| 94 | `tensor.grad_relu` |
+| 95 | `tensor.grad_softmax` |
+| 96 | `tensor.grad_layernorm` |
+| 97 | `tensor.grad_attention` |
+| 98 | `tensor.grad_conv2d` |
+| 99 | `tensor.grad_linear` |
+| 100 | `tensor.grad_gelu` |
+| 101 | `tensor.parallel_split` |
+| 102 | `tensor.parallel_allreduce` |
+| 103 | `tensor.pipeline_send` |
+| 104 | `tensor.pipeline_receive` |
+| 105 | `tensor.fused_matmul_bias_relu` |
+| 106 | `tensor.fused_matmul_bias` |
+| 107 | `tensor.fused_linear_gelu` |
+| 108 | `tensor.fused_attention_layernorm` |
+| 109 | `tensor.fused_linear_silu` |
+| 110 | `tensor.fused_conv_batchnorm_relu` |
 
-| # | Category | Syntax | Qubits |
-|---|----------|--------|--------|
-| 1 | 1Q Standard | `quantum.h` | 1 |
-| 2 | 1Q Standard | `quantum.x` | 1 |
-| 3 | 1Q Standard | `quantum.y` | 1 |
-| 4 | 1Q Standard | `quantum.z` | 1 |
-| 5 | 1Q Standard | `quantum.s` | 1 |
-| 6 | 1Q Standard | `quantum.sdg` | 1 |
-| 7 | 1Q Standard | `quantum.t` | 1 |
-| 8 | 1Q Standard | `quantum.tdg` | 1 |
-| 9 | 1Q Standard | `quantum.sx` | 1 |
-| 10 | 1Q Parametric | `quantum.rx` | 1 |
-| 11 | 1Q Parametric | `quantum.ry` | 1 |
-| 12 | 1Q Parametric | `quantum.rz` | 1 |
-| 13 | 1Q Parametric | `quantum.p` | 1 |
-| 14 | 1Q Parametric | `quantum.u1` | 1 |
-| 15 | 1Q Parametric | `quantum.u2` | 1 |
-| 16 | 1Q Parametric | `quantum.u3` | 1 |
-| 17 | 1Q Fixed | `quantum.rx90` | 1 |
-| 18 | 1Q Fixed | `quantum.rx180` | 1 |
-| 19 | 2Q | `quantum.cx` | 2 |
-| 20 | 2Q | `quantum.cz` | 2 |
-| 21 | 2Q | `quantum.cy` | 2 |
-| 22 | 2Q | `quantum.swap` | 2 |
-| 23 | 2Q | `quantum.iswap` | 2 |
-| 24 | 2Q | `quantum.ecr` | 2 |
-| 25 | 2Q | `quantum.rzx` | 2 |
-| 26 | 2Q | `quantum.xx` | 2 |
-| 27 | 2Q | `quantum.yy` | 2 |
-| 28 | 2Q | `quantum.zz` | 2 |
-| 29 | 2Q | `quantum.cp` | 2 |
-| 30 | 2Q | `quantum.cphase` | 2 |
-| 31 | 2Q | `quantum.xy` | 2 |
-| 32 | IonQ | `quantum.gpi` | 1 |
-| 33 | IonQ | `quantum.gpi2` | 1 |
-| 34 | IonQ | `quantum.ms` | 2 |
-| 35 | 3Q | `quantum.ccx` | 3 |
-| 36 | 3Q | `quantum.cswap` | 3 |
-| 37 | Multi | `quantum.mcx` | N |
-| 38 | Multi | `quantum.mcz` | N |
-| 39 | Control | `quantum.measure` | 1 |
-| 40 | Control | `quantum.measure_all` | N |
-| 41 | Control | `quantum.reset` | 1 |
-| 42 | Control | `quantum.barrier` | N |
-| 43 | Control | `quantum.init` | 1 |
-| 44 | Control | `quantum.delay` | 0 |
-| 45 | Control | `quantum.virtual_rz` | 1 |
-| 46 | Control | `quantum.if_else` | 0 |
-| 47 | Special | `quantum.global_phase` | 0 |
-| 48 | Special | `quantum.param_gate` | 0 |
+## Quantum operations (48)
 
-## A.3 All Hybrid Operations (21)
+| # | Operation |
+| --- | --- |
+| 1 | `quantum.h` |
+| 2 | `quantum.x` |
+| 3 | `quantum.y` |
+| 4 | `quantum.z` |
+| 5 | `quantum.s` |
+| 6 | `quantum.sdg` |
+| 7 | `quantum.t` |
+| 8 | `quantum.tdg` |
+| 9 | `quantum.sx` |
+| 10 | `quantum.rx` |
+| 11 | `quantum.ry` |
+| 12 | `quantum.rz` |
+| 13 | `quantum.p` |
+| 14 | `quantum.u1` |
+| 15 | `quantum.u2` |
+| 16 | `quantum.u3` |
+| 17 | `quantum.rx90` |
+| 18 | `quantum.rx180` |
+| 19 | `quantum.cx` |
+| 20 | `quantum.cz` |
+| 21 | `quantum.cy` |
+| 22 | `quantum.swap` |
+| 23 | `quantum.iswap` |
+| 24 | `quantum.ecr` |
+| 25 | `quantum.rzx` |
+| 26 | `quantum.xx` |
+| 27 | `quantum.yy` |
+| 28 | `quantum.zz` |
+| 29 | `quantum.cphase` |
+| 30 | `quantum.xy` |
+| 31 | `quantum.cp` |
+| 32 | `quantum.gpi` |
+| 33 | `quantum.gpi2` |
+| 34 | `quantum.ms` |
+| 35 | `quantum.ccx` |
+| 36 | `quantum.cswap` |
+| 37 | `quantum.mcx` |
+| 38 | `quantum.mcz` |
+| 39 | `quantum.global_phase` |
+| 40 | `quantum.delay` |
+| 41 | `quantum.virtual_rz` |
+| 42 | `quantum.if_else` |
+| 43 | `quantum.measure` |
+| 44 | `quantum.measure_all` |
+| 45 | `quantum.reset` |
+| 46 | `quantum.barrier` |
+| 47 | `quantum.init` |
+| 48 | `quantum.param_gate` |
 
-| # | Category | Syntax |
-|---|----------|--------|
-| 1 | Encoding | `hybrid.encode` |
-| 2 | Encoding | `hybrid.decode` |
-| 3 | Gradient | `hybrid.parameter_shift` |
-| 4 | Gradient | `hybrid.finite_difference` |
-| 5 | Gradient | `hybrid.spsa` |
-| 6 | Gradient | `hybrid.adjoint_diff` |
-| 7 | Gradient | `hybrid.stochastic_param_shift` |
-| 8 | Gradient | `hybrid.joint_gradient` |
-| 9 | Processing | `hybrid.classical_preprocess` |
-| 10 | Processing | `hybrid.quantum_postprocess` |
-| 11 | Processing | `hybrid.forward` |
-| 12 | Processing | `hybrid.backward` |
-| 13 | Variational | `hybrid.vqc_layer` |
-| 14 | Variational | `hybrid.vqe_ansatz` |
-| 15 | Variational | `hybrid.qaoa_layer` |
-| 16 | Variational | `hybrid.quantum_kernel` |
-| 17 | Transfer | `hybrid.gpu_to_qpu` |
-| 18 | Transfer | `hybrid.qpu_to_gpu` |
-| 19 | Execution | `hybrid.co_execute` |
-| 20 | Measurement | `hybrid.measure_expectation` |
-| 21 | Measurement | `hybrid.measure_samples` |
+## Hybrid operations (21)
 
----
-
-**End of LIFT Dialect Reference.**
-
-**Total operations documented: 110 tensor + 48 quantum + 21 hybrid = 179 operations.**
-
-**This document is the complete, error-free, authoritative reference for all LIFT dialects, their syntax, configuration, and assembly.**
+| # | Operation |
+| --- | --- |
+| 1 | `hybrid.encode` |
+| 2 | `hybrid.decode` |
+| 3 | `hybrid.parameter_shift` |
+| 4 | `hybrid.finite_difference` |
+| 5 | `hybrid.spsa` |
+| 6 | `hybrid.adjoint_diff` |
+| 7 | `hybrid.stochastic_param_shift` |
+| 8 | `hybrid.joint_gradient` |
+| 9 | `hybrid.classical_preprocess` |
+| 10 | `hybrid.quantum_postprocess` |
+| 11 | `hybrid.forward` |
+| 12 | `hybrid.backward` |
+| 13 | `hybrid.vqc_layer` |
+| 14 | `hybrid.vqe_ansatz` |
+| 15 | `hybrid.qaoa_layer` |
+| 16 | `hybrid.quantum_kernel` |
+| 17 | `hybrid.gpu_to_qpu` |
+| 18 | `hybrid.qpu_to_gpu` |
+| 19 | `hybrid.co_execute` |
+| 20 | `hybrid.measure_expectation` |
+| 21 | `hybrid.measure_samples` |

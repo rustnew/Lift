@@ -1,3 +1,9 @@
+> Source-checkout documentation. Executable tensor support is limited to
+> [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md). Hybrid algorithms, quantization,
+> FlashAttention and hardware targeting below describe IR/configuration APIs,
+> unless execution is explicitly demonstrated. GPU/QPU execution is unavailable.
+> Published packages may lag this checkout.
+
 > Current executable backend support and calling contracts are defined in
 > [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md). Some examples below describe the
 > broader experimental operation catalog; they do not imply executable support.
@@ -34,7 +40,7 @@ This document describes **every feature** of the LIFT framework, numbered and or
 
 ## 1. General Architecture
 
-LIFT is a modular compiler composed of **14 crates** organised in layers:
+LIFT is a modular compiler composed of **15 workspace members** organised in layers:
 
 ```
                     ┌──────────┐
@@ -72,24 +78,24 @@ Source (.lif) → Lexer → Parser → IR (SSA) → Verification → Optimisatio
 | `.lif`    | LIFT IR source code |
 | `.lith`   | Compilation configuration |
 | `.ll`     | LLVM IR export |
-| `.onnx`   | ONNX export (protobuf text) |
+| `.onnx`   | ONNX binary ModelProto |
 | `.qasm`   | OpenQASM 3.0 export |
 
 ### 1.3 Adding LIFT as a Dependency
 
 ```toml
 [dependencies]
-lift-core     = "0.4.8"
-lift-ast      = "0.4.8"
-lift-tensor   = "0.4.8"
-lift-quantum  = "0.4.8"
-lift-hybrid   = "0.4.8"
-lift-opt      = "0.4.8"
-lift-sim      = "0.4.8"
-lift-predict  = "0.4.8"
-lift-import   = "0.4.8"
-lift-export   = "0.4.8"
-lift-config   = "0.4.8"
+lift-core     = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-ast      = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-tensor   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-quantum  = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-hybrid   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-opt      = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-sim      = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-predict  = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-import   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-export   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-config   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
 ```
 
 ---
@@ -595,15 +601,15 @@ fn mk(shape: Vec<usize>, dtype: DataType) -> TensorTypeInfo {
 // Shape inference
 let a = mk(vec![2, 3, 64], DataType::FP32);
 let b = mk(vec![2, 64, 128], DataType::FP32);
-let result = ShapeInference::infer_output_shape(&TensorOp::MatMul, &[&a, &b]).unwrap();
+let result = ShapeInference::infer_output_shape(&TensorOp::MatMul, &[&a, &b], None).unwrap();
 // result[0].shape = [2, 3, 128]
 
 // FLOP computation
-let flops = ShapeInference::compute_flops(&TensorOp::MatMul, &[&a, &b]);
+let flops = ShapeInference::compute_flops(&TensorOp::MatMul, &[&a, &b], None);
 println!("FLOPs: {:?}", flops); // Some(49152)
 
 // Memory computation
-let mem = ShapeInference::compute_memory_bytes(&TensorOp::MatMul, &[&a, &b]);
+let mem = ShapeInference::compute_memory_bytes(&TensorOp::MatMul, &[&a, &b], None);
 println!("Memory: {:?} bytes", mem);
 ```
 
@@ -1094,7 +1100,8 @@ let pass = FlashAttentionPass::default(); // threshold = 512
 let pass_custom = FlashAttentionPass { seq_len_threshold: 1024 };
 // Replaces tensor.attention with tensor.flash_attention
 // when sequence length exceeds the threshold
-// Reduces memory complexity from O(N²) to O(N)
+// Represents a FlashAttention intent; no executable FlashAttention kernel
+// is implemented by the current LLVM/ONNX backends.
 ```
 
 #### 7.3.2 QuantisationPass — Quantisation Annotation
@@ -1110,7 +1117,8 @@ let pass_custom = QuantisationPass {
 };
 // Annotates heavy operations (MatMul, Conv, Linear, Attention)
 // with quantisation metadata
-// Inserts Quantize/Dequantize pairs around annotated ops
+// Does not insert Quantize/Dequantize pairs or execute low-precision kernels.
+// Current LLVM/ONNX exporters explicitly reject these annotations.
 ```
 
 | Target | Size | Usage |
@@ -1149,10 +1157,11 @@ let pass = GateDecomposition::new(Provider::IbmEagle);
 //   Y     → RZ(π/2) X RZ(-π/2)
 //   RX(θ) → RZ(π/2) SX RZ(π+θ) SX RZ(π/2)   (verified against the closed-form
 //                                             RX(θ) matrix up to global phase)
+// Unsupported provider/gate combinations fail explicitly before mutation.
 // GateDecomposition::default() reads the provider from the "lift_provider"
 // op metadata key instead, falling back to Provider::Simulator (a no-op)
 // when it's unset — nothing in the CLI/config pipeline sets that key today,
-// so use GateDecomposition::new(provider) explicitly, as above.
+// use GateDecomposition::new(provider) explicitly or the CLI provider key.
 // Uses Context::insert_op_before to preserve SSA dominance
 ```
 
@@ -1187,8 +1196,8 @@ let pass = RealRouting::new(DeviceTopology::linear(8));
 ```toml
 [optimisation]
 level = "O3"                  # preset pipeline
-passes = []                   # (optional) explicit overrides the level
-disabled_passes = ["cse"]     # (optional) remove specific passes
+passes =                      # empty uses the level preset
+disabled_passes = cse         # comma-separated pass names
 max_iterations = 5
 ```
 
@@ -1413,32 +1422,33 @@ println!("Bottleneck: {}", prediction.bottleneck); // "compute" or "memory"
 
 ### 10.1 ONNX Import
 
-```rust
-use lift_import::OnnxImporter;
+Static FP32 protobuf-JSON MatMul/Add/Relu graphs are supported. Binary models,
+initializers and arbitrary operators are rejected.
 
-let importer = OnnxImporter::new();
-let ctx = importer.import("model.onnx").expect("ONNX import failed");
+```rust
+let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("model.json")?)?;
+let mut ctx = lift_core::Context::new();
+lift_import::OnnxImporter::new().import_from_json(&mut ctx, &json)?;
 ```
 
 ### 10.2 PyTorch FX Import
 
 ```rust
-use lift_import::PyTorchFxImporter;
-
-let importer = PyTorchFxImporter::new();
-let ctx = importer.import("model_fx.json").expect("FX import failed");
+let mut ctx = lift_core::Context::new();
+let graph = serde_json::json!({"nodes": []});
+assert!(lift_import::PyTorchFxImporter::new().import_from_json(&mut ctx, &graph).is_err());
 ```
 
-### 10.3 OpenQASM 3.0 Import
+Node translation is not implemented; valid input receives an explicit error.
+
+### 10.3 OpenQASM Import
 
 ```rust
-use lift_import::OpenQasm3Importer;
-
-let importer = OpenQasm3Importer::new();
-let ctx = importer.import("circuit.qasm").expect("QASM import failed");
+let mut ctx = lift_core::Context::new();
+assert!(lift_import::OpenQasm3Importer::new().import_from_source(&mut ctx, "OPENQASM 3.0;").is_err());
 ```
 
-**Combine with**: `lift-core::verifier` (verify imported IR), then `lift-opt` (optimise).
+Only the version header is validated. Gate import is unimplemented.
 
 ---
 
@@ -1454,82 +1464,24 @@ let llvm_ir = exporter.export(&ctx).expect("LLVM export failed");
 std::fs::write("output.ll", &llvm_ir).unwrap();
 ```
 
-Produces LLVM IR with runtime function calls for tensor operations (cuBLAS/cuDNN backend).
+Produces executable static f32/f64 CPU LLVM IR for the qualified subset. Link
+the supplied C runtime; there is no cuBLAS/cuDNN/GPU execution backend.
+See [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md) for supported kernels and ABI.
 
 ### 11.2 Export ONNX
 
 ```rust
-use lift_export::OnnxExporter;
-
-let exporter = OnnxExporter::new();
-let onnx_text = exporter.export(&ctx).expect("ONNX export failed");
-std::fs::write("output.onnx", &onnx_text).unwrap();
-
-// Also available: JSON format
-let onnx_json = exporter.export_json(&ctx).expect("ONNX JSON export failed");
-std::fs::write("output_onnx.json", &onnx_json).unwrap();
+let exporter = lift_export::OnnxExporter::new();
+std::fs::write("output.onnx", exporter.export_binary(&ctx)?)?;
+std::fs::write("output.pbtxt", exporter.export(&ctx)?)?;
+std::fs::write("output.json", exporter.export_json(&ctx)?)?;
 ```
 
-Produces ONNX protobuf text format at **opset version 21**, IR version 9. Compatible with:
-- PyTorch, TensorFlow, TensorRT, ONNX Runtime
-- Microsoft extension ops for attention and MoE
-
-**ONNX op mapping (70+ operations):**
-
-| LIFT Operation | ONNX Op | Domain |
-|----------------|---------|--------|
-| `tensor.matmul` | `MatMul` | standard |
-| `tensor.linear` | `Gemm` | standard |
-| `tensor.add` / `sub` / `mul` / `div` | `Add` / `Sub` / `Mul` / `Div` | standard |
-| `tensor.relu` | `Relu` | standard |
-| `tensor.gelu` | `Gelu` | standard |
-| `tensor.silu` | `Sigmoid` + `Mul` | standard |
-| `tensor.softmax` | `Softmax` | standard |
-| `tensor.layernorm` | `LayerNormalization` | standard |
-| `tensor.rmsnorm` | `SimplifiedLayerNormalization` | com.microsoft |
-| `tensor.batchnorm` | `BatchNormalization` | standard |
-| `tensor.conv2d` | `Conv` | standard |
-| `tensor.maxpool2d` | `MaxPool` | standard |
-| `tensor.avgpool2d` | `AveragePool` | standard |
-| `tensor.attention` | `Attention` | com.microsoft |
-| `tensor.grouped_query_attention` | `GroupQueryAttention` | com.microsoft |
-| `tensor.flash_attention` | `MultiHeadAttention` | com.microsoft |
-| `tensor.quantize` | `QuantizeLinear` | standard |
-| `tensor.dequantize` | `DequantizeLinear` | standard |
-| `tensor.moe_dispatch` | `MoE` | com.microsoft |
-| `tensor.reshape` | `Reshape` | standard |
-| `tensor.transpose` | `Transpose` | standard |
-| `tensor.concat` | `Concat` | standard |
-| `tensor.gather` | `Gather` | standard |
-| `tensor.squeeze` / `unsqueeze` | `Squeeze` / `Unsqueeze` | standard |
-| `tensor.clip` / `clamp` | `Clip` | standard |
-| `tensor.topk` | `TopK` | standard |
-| `tensor.where` | `Where` | standard |
-| `tensor.cumsum` | `CumSum` | standard |
-| `tensor.constant` | `Constant` | standard |
-| `tensor.zeros` / `ones` | `ConstantOfShape` | standard |
-| `tensor.einsum` | `Einsum` | standard |
-| `tensor.fft` / `ifft` | `DFT` / `IDFT` | standard |
-| `tensor.sparse_matmul` | `MatMul` (sparse) | standard |
-| `tensor.fused_matmul_bias_relu` | `FusedMatMulBiasRelu` | com.microsoft |
-| `tensor.fused_matmul_bias` | `FusedMatMulBias` | com.microsoft |
-| `tensor.fused_linear_gelu` | `FusedGemm` | com.microsoft |
-| `tensor.fused_linear_silu` | `FusedGemm` | com.microsoft |
-| `tensor.fused_conv_batchnorm_relu` | `FusedConvBatchNormRelu` | com.microsoft |
-| `tensor.fused_attention_layernorm` | `FusedAttention` | com.microsoft |
-
-**Data type mapping:**
-
-| LIFT DataType | ONNX ElemType |
-|---------------|---------------|
-| `FP32` | 1 (FLOAT) |
-| `FP64` | 11 (DOUBLE) |
-| `FP16` | 10 (FLOAT16) |
-| `BF16` | 16 (BFLOAT16) |
-| `INT8` | 3 (INT8) |
-| `INT32` | 6 (INT32) |
-| `INT64` | 7 (INT64) |
-| `BOOL` | 9 (BOOL) |
+Binary, text and JSON encode the same standard ModelProto (opset 21, IR 10).
+MatMul, arithmetic, selected activations, Softmax and restricted Conv2D are
+supported. Supported fused matmul/bias/ReLU expands into ordinary nodes.
+Vendor/custom operators, attention, MoE and quantization are rejected.
+See [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md) for exact boundaries.
 
 ### 11.3 Export OpenQASM 3.0
 
@@ -1566,7 +1518,7 @@ precision = "fp16"
 max_flops = 1000000000000
 max_memory_bytes = 80000000000
 max_time_ms = 100.0
-min_fidelity = 0.99
+min_fidelity = 0.98
 
 [optimisation]
 level = O2
@@ -1608,7 +1560,7 @@ let hybrid = LithConfig::default().with_quantum("heavy_hex", 127);
 | `O0` | None | Debug, verification |
 | `O1` | Canonicalize, ConstantFolding, DCE | Fast compilation |
 | `O2` | O1 + CSE, TensorFusion | **Default** — good trade-off |
-| `O3` | All 13 passes (O2 + FlashAttention, Quantisation, GateCancellation, RotationMerge, NoiseAwareSchedule, LayoutMapping, GateDecomposition, RealRouting) | Maximum performance |
+| `O3` | All 13 passes (O2 + FlashAttention, Quantisation, GateCancellation, RotationMerge, NoiseAwareSchedule, LayoutMapping, GateDecomposition, RealRouting) | Experimental transformations; export support varies |
 
 ---
 

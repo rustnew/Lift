@@ -1,3 +1,8 @@
+> Historical planning document. The limited ideal simulator, restricted ONNX
+> JSON importer and executable CPU LLVM/ONNX subset now exist. Tasks and target
+> command examples below are original plans, not the current support contract.
+> See [CAPABILITIES.md](CAPABILITIES.md) for current behavior.
+
 # LIFT v0.5 — Development Plan
 
 > **Status**: Active development target
