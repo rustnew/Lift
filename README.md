@@ -1,4 +1,4 @@
-# LIFT — Language for Intelligent Frameworks and Technologies
+# LIFT : NExt generation of intermediate representation of AI and quantum
 
 > **Unified intermediate representation for AI and quantum computing.**
 
