@@ -11,6 +11,7 @@ description = "Integration test: Hybrid AI+Quantum medical imaging classificatio
 
 [dependencies]
 clap = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 lift-core = { workspace = true }
 lift-ast = { workspace = true }
@@ -22,7 +23,6 @@ lift-predict = { workspace = true }
 lift-opt = { workspace = true }
 lift-export = { workspace = true }
 lift-config = { workspace = true }
-lift-quantum = { workspace = true }
 
 [[bin]]
 name = "lift-hybrid-classifier"

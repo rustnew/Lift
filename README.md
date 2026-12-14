@@ -17,6 +17,12 @@ intermediate representation that treats **tensor operations** (AI/ML),
 citizens in the same graph. One pipeline handles all three: **define →
 verify → optimise → analyse → predict → export**.
 
+**Status:** experimental compiler infrastructure for research and controlled
+prototypes. Operation names and successful exports do not establish executable
+backend support. LLVM lowering, ONNX interoperability, complete type checking,
+and general control-flow verification still need qualification before production
+use. See the [stability audit and industrial readiness assessment](docs/STABILITY-AUDIT.md).
+
 ## Why LIFT?
 
 AI models run on GPUs, quantum circuits run on QPUs, and hybrid

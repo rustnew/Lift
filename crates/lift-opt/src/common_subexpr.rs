@@ -19,7 +19,7 @@ struct OpFingerprint {
 
 // In the absence of an effect interface, only explicitly known pure operations
 // may be merged. Unknown, stateful, quantum and hybrid operations are barriers.
-fn is_known_pure(name: &str) -> bool {
+pub(crate) fn is_known_pure(name: &str) -> bool {
     matches!(
         name,
         "core.constant"

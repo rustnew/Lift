@@ -19,6 +19,16 @@ impl IrBuilder {
     }
 
     pub fn build_program(&mut self, ctx: &mut Context, program: &Program) -> Result<(), String> {
+        let before = ctx.clone();
+        let result = self.build_program_inner(ctx, program);
+        if result.is_err() {
+            *ctx = before;
+            self.value_map.clear();
+        }
+        result
+    }
+
+    fn build_program_inner(&mut self, ctx: &mut Context, program: &Program) -> Result<(), String> {
         for directive in &program.dialect_directives {
             let _ = ctx.intern_string(&directive.name);
         }
@@ -156,6 +166,23 @@ impl IrBuilder {
 
         // Resolve result types from type signature
         let result_types = if let Some(sig) = &op.type_sig {
+            if sig.inputs.len() != inputs.len() {
+                return Err(format!(
+                    "{} declares {} input types for {} operands",
+                    op.op_name,
+                    sig.inputs.len(),
+                    inputs.len()
+                ));
+            }
+            for (&input, declared) in inputs.iter().zip(&sig.inputs) {
+                let declared = self.resolve_type_expr(ctx, declared)?;
+                if ctx.value_type(input) != Some(declared) {
+                    return Err(format!(
+                        "{} input type annotation does not match its operand",
+                        op.op_name
+                    ));
+                }
+            }
             sig.outputs
                 .iter()
                 .map(|t| self.resolve_type_expr(ctx, t))
@@ -163,6 +190,14 @@ impl IrBuilder {
         } else {
             Vec::new()
         };
+        if result_types.len() != op.results.len() {
+            return Err(format!(
+                "{} has {} result names but {} result types",
+                op.op_name,
+                op.results.len(),
+                result_types.len()
+            ));
+        }
 
         // Parse dialect from op name
         let (dialect, _op_short) = op.op_name.split_once('.').unwrap_or(("core", &op.op_name));

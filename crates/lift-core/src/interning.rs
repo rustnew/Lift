@@ -7,7 +7,7 @@ pub struct StringId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeInternId(pub u32);
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct StringInterner {
     map: HashMap<String, StringId>,
     strings: Vec<String>,
@@ -41,7 +41,7 @@ impl StringInterner {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TypeInterner {
     map: HashMap<crate::types::CoreType, TypeInternId>,
     types: Vec<crate::types::CoreType>,

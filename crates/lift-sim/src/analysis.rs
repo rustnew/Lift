@@ -44,14 +44,24 @@ pub fn analyze_module(ctx: &Context) -> AnalysisReport {
                         &input_refs,
                         Some(&op.attrs),
                     ) {
-                        report.total_flops += flops;
+                        report.total_flops =
+                            add_estimate(report.total_flops, flops, "FLOPs", &mut report.warnings);
+                    } else {
+                        report.warnings.push(format!("FLOPs unavailable for {op_name}: unsupported, dynamic or overflowing dimensions"));
                     }
                     if let Some(mem) = lift_tensor::ShapeInference::compute_memory_bytes(
                         &tensor_op,
                         &input_refs,
                         Some(&op.attrs),
                     ) {
-                        report.total_memory_bytes += mem;
+                        report.total_memory_bytes = add_estimate(
+                            report.total_memory_bytes,
+                            mem,
+                            "memory traffic",
+                            &mut report.warnings,
+                        );
+                    } else {
+                        report.warnings.push(format!("Memory traffic unavailable for {op_name}: unsupported, dynamic or overflowing dimensions"));
                     }
                 }
             }
@@ -65,11 +75,20 @@ pub fn analyze_module(ctx: &Context) -> AnalysisReport {
         }
     }
 
-    report.peak_memory_bytes = estimate_peak_memory(ctx);
+    report.peak_memory_bytes = estimate_peak_memory(ctx, &mut report.warnings);
     report
 }
 
-fn estimate_peak_memory(ctx: &Context) -> u64 {
+fn add_estimate(total: u64, next: u64, label: &str, warnings: &mut Vec<String>) -> u64 {
+    total.checked_add(next).unwrap_or_else(|| {
+        warnings.push(format!(
+            "{label} total overflowed; reported value is saturated"
+        ));
+        u64::MAX
+    })
+}
+
+fn estimate_peak_memory(ctx: &Context, warnings: &mut Vec<String>) -> u64 {
     let mut total: u64 = 0;
     for (_val_key, val) in &ctx.values {
         if let CoreType::Opaque {
@@ -78,7 +97,10 @@ fn estimate_peak_memory(ctx: &Context) -> u64 {
         } = ctx.resolve_type(val.ty)
         {
             if let Some(bytes) = tensor_size_bytes(info) {
-                total += bytes as u64;
+                total = add_estimate(total, bytes as u64, "tensor storage", warnings);
+            } else {
+                warnings
+                    .push("Tensor storage unavailable: dynamic or overflowing dimensions".into());
             }
         }
     }
@@ -90,7 +112,7 @@ fn tensor_size_bytes(info: &TensorTypeInfo) -> Option<usize> {
     for dim in &info.shape {
         count = count.checked_mul(dim.static_value()?)?;
     }
-    Some(count * info.dtype.byte_size())
+    count.checked_mul(info.dtype.byte_size())
 }
 
 pub fn analyze_block(ctx: &Context, block_key: BlockKey) -> AnalysisReport {

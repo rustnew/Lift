@@ -273,6 +273,14 @@ impl<'a> Verifier<'a> {
     }
 
     fn verify_well_formedness(&mut self) {
+        // Index membership once: scanning a block for every operation makes
+        // verification quadratic on large, single-block model graphs.
+        let membership: HashSet<_> = self
+            .ctx
+            .blocks
+            .iter()
+            .flat_map(|(block, data)| data.ops.iter().copied().map(move |op| (block, op)))
+            .collect();
         // Verify all operation inputs reference valid values
         for (op_key, op) in &self.ctx.ops {
             for &input in &op.inputs {
@@ -283,12 +291,24 @@ impl<'a> Verifier<'a> {
                     )));
                 }
             }
-            for &result in &op.results {
+            for (index, &result) in op.results.iter().enumerate() {
                 if !self.ctx.values.contains_key(result) {
                     self.errors.push(VerifyError::DanglingReference(format!(
                         "Operation {:?} references non-existent result {:?}",
                         op_key, result
                     )));
+                } else if !matches!(self.ctx.values[result].def,
+                    crate::values::DefSite::OpResult { op, result_index }
+                    if op == op_key && result_index as usize == index)
+                {
+                    self.errors.push(VerifyError::DanglingReference(format!(
+                        "result {result:?} does not point back to operation {op_key:?}"
+                    )));
+                }
+            }
+            if let Some(parent) = op.parent_block {
+                if !membership.contains(&(parent, op_key)) {
+                    self.errors.push(VerifyError::OrphanedOperation(op_key));
                 }
             }
             for &region in &op.regions {
@@ -303,12 +323,25 @@ impl<'a> Verifier<'a> {
 
         // Verify blocks reference valid operations
         for (block_key, block) in &self.ctx.blocks {
+            for (index, &arg) in block.args.iter().enumerate() {
+                if !self.ctx.values.get(arg).is_some_and(|value| {
+                    matches!(value.def,
+                    crate::values::DefSite::BlockArg { block, arg_index }
+                    if block == block_key && arg_index as usize == index)
+                }) {
+                    self.errors.push(VerifyError::DanglingReference(format!(
+                        "invalid argument {arg:?} in block {block_key:?}"
+                    )));
+                }
+            }
             for &op in &block.ops {
                 if !self.ctx.ops.contains_key(op) {
                     self.errors.push(VerifyError::DanglingReference(format!(
                         "Block {:?} references non-existent operation {:?}",
                         block_key, op
                     )));
+                } else if self.ctx.ops[op].parent_block != Some(block_key) {
+                    self.errors.push(VerifyError::OrphanedOperation(op));
                 }
             }
         }
@@ -331,17 +364,62 @@ impl<'a> Verifier<'a> {
         for module in &self.ctx.modules {
             for function in &module.functions {
                 let Some(region) = function.body.and_then(|key| self.ctx.regions.get(key)) else {
+                    if !function.is_declaration {
+                        self.errors.push(VerifyError::InvalidOperation(
+                            "function definition has no valid body".into(),
+                        ));
+                    }
                     continue;
                 };
+                let Some(entry) = region
+                    .blocks
+                    .first()
+                    .and_then(|key| self.ctx.blocks.get(*key))
+                else {
+                    self.errors.push(VerifyError::InvalidOperation(
+                        "function body has no entry block".into(),
+                    ));
+                    continue;
+                };
+                if entry.args.len() != function.params.len()
+                    || entry
+                        .args
+                        .iter()
+                        .zip(&function.params)
+                        .any(|(arg, ty)| self.ctx.value_type(*arg) != Some(*ty))
+                {
+                    self.errors.push(VerifyError::InvalidOperation(
+                        "function entry arguments do not match its signature".into(),
+                    ));
+                }
                 for block in region
                     .blocks
                     .iter()
                     .filter_map(|key| self.ctx.blocks.get(*key))
                 {
-                    for &op_key in &block.ops {
+                    let is_terminator =
+                        |name: &str| matches!(name, "core.return" | "core.br" | "core.cond_br");
+                    if !block
+                        .ops
+                        .last()
+                        .and_then(|key| self.ctx.ops.get(*key))
+                        .is_some_and(|op| is_terminator(self.ctx.strings.resolve(op.name)))
+                    {
+                        self.errors.push(VerifyError::InvalidOperation(
+                            "function block has no terminator".into(),
+                        ));
+                    }
+                    for (index, &op_key) in block.ops.iter().enumerate() {
                         let Some(op) = self.ctx.ops.get(op_key) else {
                             continue;
                         };
+                        if is_terminator(self.ctx.strings.resolve(op.name))
+                            && index + 1 != block.ops.len()
+                        {
+                            self.errors.push(VerifyError::InvalidOperation(
+                                "operation follows a terminator".into(),
+                            ));
+                        }
                         if self.ctx.strings.resolve(op.name) != "core.return" {
                             continue;
                         }

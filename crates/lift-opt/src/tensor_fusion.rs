@@ -85,6 +85,12 @@ fn op_is(ctx: &Context, op: OpKey, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+// Fused operations currently have no schema for carrying distinct producer
+// attributes. Preserve the original chain when rewriting would lose them.
+fn has_attributes(ctx: &Context, ops: &[OpKey]) -> bool {
+    ops.iter().any(|key| !ctx.ops[*key].attrs.is_empty())
+}
+
 /// Rewrites `relu(add(matmul(a, b), bias))` into `fused_matmul_bias_relu(a, b, bias)`.
 fn fuse_matmul_bias_relu(ctx: &mut Context, relu_op: OpKey) -> Option<usize> {
     if !op_is(ctx, relu_op, "tensor.relu") {
@@ -110,6 +116,9 @@ fn fuse_matmul_bias_relu(ctx: &mut Context, relu_op: OpKey) -> Option<usize> {
     if mm_inputs.len() != 2 {
         return None;
     }
+    if has_attributes(ctx, &[matmul_op, add_op, relu_op]) {
+        return None;
+    }
 
     let fused_name = ctx.intern_string("tensor.fused_matmul_bias_relu");
     ctx.ops.get_mut(relu_op)?.name = fused_name;
@@ -132,6 +141,9 @@ fn fuse_matmul_bias(ctx: &mut Context, add_op: OpKey) -> Option<usize> {
     }
     let mm_inputs = ctx.ops.get(matmul_op)?.inputs.clone();
     if mm_inputs.len() != 2 {
+        return None;
+    }
+    if has_attributes(ctx, &[matmul_op, add_op]) {
         return None;
     }
 
@@ -163,6 +175,9 @@ fn fuse_linear_activation(
     if lin_inputs.len() != 3 {
         return None;
     }
+    if has_attributes(ctx, &[linear_op, act_op]) {
+        return None;
+    }
 
     let fused = ctx.intern_string(fused_name);
     ctx.ops.get_mut(act_op)?.name = fused;
@@ -186,7 +201,7 @@ fn fuse_conv_bn_relu(ctx: &mut Context, relu_op: OpKey) -> Option<usize> {
     }
     let bn_inputs = ctx.ops.get(bn_op)?.inputs.clone();
     // batchnorm: x, scale, bias (running stats are optional)
-    if bn_inputs.len() < 3 {
+    if bn_inputs.len() != 3 {
         return None;
     }
     let conv_op = producer_op(ctx, bn_inputs[0])?;
@@ -195,6 +210,9 @@ fn fuse_conv_bn_relu(ctx: &mut Context, relu_op: OpKey) -> Option<usize> {
     }
     let conv_inputs = ctx.ops.get(conv_op)?.inputs.clone();
     if conv_inputs.len() != 2 {
+        return None;
+    }
+    if has_attributes(ctx, &[conv_op, bn_op, relu_op]) {
         return None;
     }
 

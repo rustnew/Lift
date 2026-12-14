@@ -31,7 +31,7 @@ enum Commands {
         #[arg(value_name = "FILE")]
         file: PathBuf,
         /// Output format (text, json)
-        #[arg(short, long, default_value = "text")]
+        #[arg(short, long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
     },
     /// Print the IR in human-readable form
@@ -93,6 +93,7 @@ fn main() {
     // Initialize tracing
     let filter = if cli.verbose { "debug" } else { "info" };
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(filter)
         .with_target(false)
         .init();
@@ -153,36 +154,40 @@ fn load_and_parse(path: &std::path::Path) -> Result<lift_core::Context, String> 
     let mut builder = lift_ast::IrBuilder::new();
     builder.build_program(&mut ctx, &program)?;
 
+    validate_context(&ctx)?;
+
     Ok(ctx)
 }
 
-fn cmd_verify(path: &std::path::Path) -> Result<(), String> {
-    let ctx = load_and_parse(path)?;
-
-    // Build the full dialect registry for semantic verification.
+fn full_registry() -> lift_core::DialectRegistry {
     let mut registry = lift_core::DialectRegistry::new();
     lift_core::dialect::register_builtin_dialects(&mut registry);
     lift_tensor::dialect::register_tensor_dialect(&mut registry);
     lift_quantum::dialect::register_quantum_dialect(&mut registry);
     lift_hybrid::dialect::register_hybrid_dialect(&mut registry);
+    registry
+}
 
-    match lift_core::verifier::verify_with_dialects(&ctx, &registry) {
-        Ok(()) => {
-            println!("Verification passed: {}", path.display());
-            println!("  Values: {}", ctx.values.len());
-            println!("  Operations: {}", ctx.ops.len());
-            println!("  Blocks: {}", ctx.blocks.len());
-            println!("  Regions: {}", ctx.regions.len());
-            Ok(())
-        }
-        Err(errors) => {
-            eprintln!("Verification failed with {} error(s):", errors.len());
-            for err in &errors {
-                eprintln!("  - {}", err);
-            }
-            Err(format!("{} verification error(s)", errors.len()))
+fn validate_context(ctx: &lift_core::Context) -> Result<(), String> {
+    let registry = full_registry();
+    for op in ctx.ops.values() {
+        let dialect = ctx.strings.resolve(op.dialect);
+        if !registry.has(dialect) {
+            return Err(format!("Unregistered dialect: {dialect}"));
         }
     }
+    lift_core::verifier::verify_with_dialects(ctx, &registry)
+        .map_err(|errors| format!("IR verification failed: {errors:?}"))
+}
+
+fn cmd_verify(path: &std::path::Path) -> Result<(), String> {
+    let ctx = load_and_parse(path)?;
+    println!("Verification passed: {}", path.display());
+    println!("  Values: {}", ctx.values.len());
+    println!("  Operations: {}", ctx.ops.len());
+    println!("  Blocks: {}", ctx.blocks.len());
+    println!("  Regions: {}", ctx.regions.len());
+    Ok(())
 }
 
 fn cmd_analyse(path: &std::path::Path, format: &str) -> Result<(), String> {
@@ -274,13 +279,12 @@ fn cmd_optimise(
         effective.len()
     );
 
-    // Warn about unknown passes.
-    for unknown in config.optimisation.validate() {
-        tracing::warn!(
-            "Unknown optimisation pass (skipped): {} (known: {})",
-            unknown,
-            lift_config::OptimisationConfig::ALL_PASSES.join(", ")
-        );
+    let unknown = config.optimisation.validate();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "Unknown optimisation passes: {}",
+            unknown.join(", ")
+        ));
     }
 
     // Add passes based on config
@@ -335,7 +339,7 @@ fn cmd_optimise(
         }
     }
 
-    let results = pm.run_all(&mut ctx);
+    let results = pm.run_all_with_dialects(&mut ctx, &full_registry());
 
     println!("Optimisation results:");
     for (name, result) in &results {
@@ -349,6 +353,14 @@ fn cmd_optimise(
             }
         };
         println!("  {} -> {}", name, status);
+    }
+    if results.iter().any(|(_, result)| {
+        matches!(
+            result,
+            lift_core::PassResult::Error(_) | lift_core::PassResult::RolledBack
+        )
+    }) {
+        return Err("Optimisation failed; no output was written".into());
     }
 
     if let Some(out) = output_path {
@@ -368,6 +380,12 @@ fn cmd_predict(
     energy: bool,
     num_gpus: usize,
 ) -> Result<(), String> {
+    if !precision.is_finite() || precision <= 0.0 || precision > 1.0 {
+        return Err("precision must be finite and in (0, 1]".into());
+    }
+    if num_gpus == 0 {
+        return Err("num-gpus must be positive".into());
+    }
     let ctx = load_and_parse(path)?;
     let report = lift_sim::analyze_module(&ctx);
 
@@ -462,6 +480,7 @@ fn cmd_export(
 
     let output = match backend {
         "llvm" => {
+            tracing::warn!("LLVM export is an experimental runtime-call skeleton; executable lowering is not implemented");
             let exporter = lift_export::LlvmExporter::new();
             exporter.export(&ctx).map_err(|e| format!("{}", e))?
         }
@@ -470,6 +489,7 @@ fn cmd_export(
             exporter.export(&ctx).map_err(|e| format!("{}", e))?
         }
         "onnx" => {
+            tracing::warn!("ONNX export is experimental protobuf text, not a binary .onnx model; runtime compatibility is not validated");
             let exporter = lift_export::OnnxExporter::new();
             exporter.export(&ctx).map_err(|e| format!("{}", e))?
         }

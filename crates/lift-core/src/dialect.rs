@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 pub trait Dialect: std::fmt::Debug {
     fn name(&self) -> &str;
     fn verify_op(&self, op_name: &str, num_inputs: usize, num_results: usize)
@@ -14,9 +15,9 @@ pub trait Dialect: std::fmt::Debug {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct DialectRegistry {
-    dialects: HashMap<String, Box<dyn Dialect>>,
+    dialects: HashMap<String, Arc<dyn Dialect>>,
 }
 
 impl DialectRegistry {
@@ -25,7 +26,8 @@ impl DialectRegistry {
     }
 
     pub fn register(&mut self, dialect: Box<dyn Dialect>) {
-        self.dialects.insert(dialect.name().to_string(), dialect);
+        self.dialects
+            .insert(dialect.name().to_string(), Arc::from(dialect));
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Dialect> {

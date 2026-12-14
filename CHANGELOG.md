@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — stabilization audit
+- Repair the demo workspace manifest, missing serialization dependency, formatting and lint failures.
+- Make frontend construction transactional and reject mismatched SSA result counts and operand type annotations.
+- Validate function entry/return boundaries, terminator placement and SSA ownership back-references.
+- Restore the complete IR and clear analyses on failed or panicking managed passes; stop the pipeline and reject invalid pass results.
+- Verify CLI inputs before analysis, optimization and export; return a failure status without writing output after a failed pass. Keep diagnostics on stderr.
+- Preserve operations with unknown effects during DCE and skip constant folds that overflow or require unsupported rounding semantics.
+- Route quantum gates using declared SSA wires and restore logical output placement. Reject missing routing resources without modifying the context.
+- Preserve parameterized tensor chains and batch-normalization statistics when a fused representation cannot carry them.
+- Check shape/FLOP/memory arithmetic, reject invalid spatial parameters, and warn about incomplete or overflowing estimates.
+- Reject non-finite quantum rotations without changing the state.
+
+### Added
+- Adversarial IR and CLI regression tests, a reproducible large-graph workload,
+  and an [industrial readiness audit](docs/STABILITY-AUDIT.md).
+
 ### Planned (v0.5)
 - State-vector quantum simulator (CPU, up to ~25 qubits)
 - Tensor interpreter (numpy-like execution of tensor ops)

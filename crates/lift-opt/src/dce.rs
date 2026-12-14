@@ -24,6 +24,12 @@ impl Pass for DeadCodeElimination {
         let mut dead_ops: Vec<lift_core::operations::OpKey> = Vec::new();
         for (op_key, op) in &ctx.ops {
             let op_name = ctx.strings.resolve(op.name);
+            // Unused does not imply effect-free. Preserve unknown/custom,
+            // stateful and region-bearing operations until they declare an
+            // effect contract; a name prefix is not sufficient evidence.
+            if !crate::common_subexpr::is_known_pure(op_name) || !op.regions.is_empty() {
+                continue;
+            }
             // Never remove terminators or side-effecting ops. `core.call`
             // is included even though nothing constructs one yet (no call
             // syntax in the parser): it is a recognised core op

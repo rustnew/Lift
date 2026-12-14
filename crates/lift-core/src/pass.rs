@@ -75,19 +75,64 @@ impl PassManager {
     }
 
     pub fn run_all(&mut self, ctx: &mut Context) -> Vec<(String, PassResult)> {
+        self.run_checked(ctx, crate::verifier::verify)
+    }
+
+    /// Validate dialect semantics at each transformation boundary as well as
+    /// the structural IR. Registry entries are immutable and shared by clones.
+    pub fn run_all_with_dialects(
+        &mut self,
+        ctx: &mut Context,
+        registry: &crate::dialect::DialectRegistry,
+    ) -> Vec<(String, PassResult)> {
+        self.run_checked(ctx, |ctx| {
+            crate::verifier::verify_with_dialects(ctx, registry)
+        })
+    }
+
+    fn run_checked(
+        &mut self,
+        ctx: &mut Context,
+        validate: impl Fn(&Context) -> Result<(), Vec<crate::verifier::VerifyError>>,
+    ) -> Vec<(String, PassResult)> {
         let mut results = Vec::new();
+        if let Err(errors) = validate(ctx) {
+            return vec![(
+                "input verification".into(),
+                PassResult::Error(format!("{errors:?}")),
+            )];
+        }
 
         for pass in &self.passes {
             let name = pass.name().to_string();
-            let snapshot = ctx.snapshot();
-            let result = pass.run(ctx, &mut self.cache);
-
-            if result.changed() {
+            // Counts cannot undo rewrites, deletions, interned types, or module
+            // metadata. Retain the complete context until the pass commits.
+            let before = ctx.clone();
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let result = pass.run(ctx, &mut self.cache);
+                if matches!(result, PassResult::Changed | PassResult::Unchanged) {
+                    if let Err(errors) = validate(ctx) {
+                        return PassResult::Error(format!(
+                            "invalid IR after pass; restored: {errors:?}"
+                        ));
+                    }
+                }
+                result
+            })) {
+                Ok(result) => result,
+                Err(_) => PassResult::Error("pass panicked; IR restored".into()),
+            };
+            let failed = matches!(result, PassResult::Error(_) | PassResult::RolledBack);
+            if failed {
+                *ctx = before;
+                self.cache.clear();
+            } else if result.changed() {
                 self.cache.invalidate(pass.invalidates());
             }
-
             results.push((name, result));
-            let _ = snapshot;
+            if failed {
+                break;
+            }
         }
 
         results

@@ -44,6 +44,8 @@ pub enum StateVectorError {
     InvalidQubit { qubit: usize, num_qubits: usize },
     #[error("control and target must be different qubits")]
     DuplicateQubit,
+    #[error("rotation angle must be finite")]
+    NonFiniteAngle,
     #[error("cannot simulate IR: {0}")]
     InvalidIr(String),
 }
@@ -125,12 +127,18 @@ impl StateVector {
     }
 
     pub fn rz(&mut self, qubit: usize, angle: f64) -> Result<(), StateVectorError> {
+        if !angle.is_finite() {
+            return Err(StateVectorError::NonFiniteAngle);
+        }
         self.check(qubit)?;
         let mask = 1usize << qubit;
         let (sin, cos) = (f64::sin(angle / 2.0), f64::cos(angle / 2.0));
         for (index, amplitude) in self.amplitudes.iter_mut().enumerate() {
             let sign = if index & mask == 0 { -1.0 } else { 1.0 };
-            let phase = ComplexAmplitude { re: cos, im: sign * sin };
+            let phase = ComplexAmplitude {
+                re: cos,
+                im: sign * sin,
+            };
             *amplitude = phase.mul(*amplitude);
         }
         Ok(())
