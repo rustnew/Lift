@@ -94,7 +94,11 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) -> Result<(), String> {
     let ctx = builder.build_context();
 
     // 3. Verify the context
-    match lift_core::verifier::verify(&ctx) {
+    let mut registry = lift_core::DialectRegistry::new();
+    lift_core::dialect::register_builtin_dialects(&mut registry);
+    lift_tensor::dialect::register_tensor_dialect(&mut registry);
+    lift_quantum::dialect::register_quantum_dialect(&mut registry);
+    match lift_core::verifier::verify_with_dialects(&ctx, &registry) {
         Ok(()) => {
             println!(
                 "  [VERIFY] OK — {} ops, {} values",
@@ -129,7 +133,7 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) -> Result<(), String> {
     pm.add_pass(Box::new(lift_opt::ConstantFolding));
     pm.add_pass(Box::new(lift_opt::DeadCodeElimination));
     pm.add_pass(Box::new(lift_opt::TensorFusion));
-    let results = pm.run_all(&mut opt_ctx);
+    let results = pm.run_all_with_dialects(&mut opt_ctx, &registry);
     if results.iter().any(|(_, r)| {
         matches!(
             r,
@@ -180,7 +184,7 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) -> Result<(), String> {
     // 9. Export OpenQASM (if quantum)
     if has_quantum {
         let qasm_exporter = lift_export::QasmExporter::new();
-        let qasm_ir = qasm_exporter.export(&opt_ctx).unwrap();
+        let qasm_ir = qasm_exporter.export(&opt_ctx).map_err(|e| e.to_string())?;
         let qasm_path = format!("examples/{}.qasm", name);
         std::fs::write(&qasm_path, &qasm_ir).unwrap();
         println!("  [EXPORT] {} ({} bytes)", qasm_path, qasm_ir.len());
@@ -395,11 +399,33 @@ fn build_vqe() -> ModelBuilder {
         .function("ansatz")
         .param("q0", q.clone())
         .param("q1", q.clone())
-        .op("quantum.ry", &["q0"], "q0a", q.clone())
-        .op("quantum.ry", &["q1"], "q1a", q.clone())
-        .op("quantum.cx", &["q0a", "q1a"], "q0b", q.clone())
-        .op("quantum.rz", &["q0b"], "q0c", q)
-        .returns("q0c")
+        .op_with_attrs(
+            "quantum.ry",
+            &["q0"],
+            "q0a",
+            q.clone(),
+            vec![("angle", lift_core::Attribute::Float(0.5))],
+        )
+        .op_with_attrs(
+            "quantum.ry",
+            &["q1"],
+            "q1a",
+            q.clone(),
+            vec![("angle", lift_core::Attribute::Float(1.0))],
+        )
+        .op_multi(
+            "quantum.cx",
+            &["q0a", "q1a"],
+            vec![("q0b", q.clone()), ("q1b", q.clone())],
+        )
+        .op_with_attrs(
+            "quantum.rz",
+            &["q0b"],
+            "q0c",
+            q,
+            vec![("angle", lift_core::Attribute::Float(0.3))],
+        )
+        .returns_many(&["q0c", "q1b"])
         .done()
 }
 

@@ -7,8 +7,8 @@ use lift_quantum::gates::{Provider, QuantumGate};
 /// Gate decomposition pass: transpiles non-native quantum gates into the
 /// native gate set of the target hardware provider.
 ///
-/// The provider is read from the context's metadata (set via the CLI with
-/// `--provider`, or from the `.lith` `[quantum] provider` field). When the
+/// The provider is supplied explicitly (including the CLI `.lith` provider
+/// field), or read from operation metadata. When the
 /// provider is the simulator, every gate is native and nothing changes.
 #[derive(Debug, Default)]
 pub struct GateDecomposition {
@@ -52,7 +52,46 @@ impl Pass for GateDecomposition {
 
     fn run(&self, ctx: &mut Context, _cache: &mut AnalysisCache) -> PassResult {
         let provider = self.resolve_provider(ctx);
+        if provider == Provider::Simulator {
+            return PassResult::Unchanged;
+        }
         let native: Vec<QuantumGate> = QuantumGate::native_basis(provider).to_vec();
+
+        // Validate the entire lowering plan before mutating the context, even
+        // for callers using Pass::run directly rather than a managed pipeline.
+        for op in ctx.ops.values() {
+            let name = ctx.strings.resolve(op.name);
+            let Some(gate) = QuantumGate::from_name(name) else {
+                continue;
+            };
+            if native.contains(&gate)
+                || matches!(
+                    gate,
+                    QuantumGate::Measure
+                        | QuantumGate::MeasureAll
+                        | QuantumGate::Reset
+                        | QuantumGate::Init
+                        | QuantumGate::Barrier
+                        | QuantumGate::Delay
+                        | QuantumGate::GlobalPhase
+                )
+            {
+                continue;
+            }
+            let Some(sequence) = decompose(name, &op.attrs) else {
+                return PassResult::Error(format!("no native lowering for {name} on {provider:?}"));
+            };
+            if sequence.iter().any(|(name, _, _)| {
+                QuantumGate::from_name(name).map_or(true, |g| !native.contains(&g))
+            }) {
+                return PassResult::Error(format!(
+                    "{name} decomposition cannot satisfy {provider:?} native basis"
+                ));
+            }
+            if op.inputs.len() != 1 || op.results.len() != 1 || !op.regions.is_empty() {
+                return PassResult::Error(format!("invalid decomposition signature for {name}"));
+            }
+        }
 
         let mut decomposed = 0usize;
         let mut ops_to_remove: Vec<lift_core::operations::OpKey> = Vec::new();

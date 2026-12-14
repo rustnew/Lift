@@ -161,7 +161,7 @@ impl StateVector {
     }
 }
 
-/// Simulate a single-block function with qubit arguments and H/X/Z/CX gates.
+/// Simulate a single-block function with qubit arguments and H/X/Z/RZ/CX gates.
 /// Qubit arguments start in |0>. Measurement and other instructions are
 /// rejected rather than being silently omitted.
 pub fn simulate_function(
@@ -220,7 +220,7 @@ pub fn simulate_function(
             continue;
         }
         let arity = match name {
-            "quantum.h" | "quantum.x" | "quantum.z" => 1,
+            "quantum.h" | "quantum.x" | "quantum.z" | "quantum.rz" => 1,
             "quantum.cx" => 2,
             _ => {
                 return Err(StateVectorError::InvalidIr(format!(
@@ -245,6 +245,12 @@ pub fn simulate_function(
             "quantum.x" => state.x(inputs[0])?,
             "quantum.z" => state.z(inputs[0])?,
             "quantum.cx" => state.cx(inputs[0], inputs[1])?,
+            "quantum.rz" => state.rz(
+                inputs[0],
+                op.attrs
+                    .get_float("angle")
+                    .ok_or_else(|| invalid("RZ requires angle"))?,
+            )?,
             _ => unreachable!(),
         }
         for (&result, &index) in op.results.iter().zip(&inputs) {

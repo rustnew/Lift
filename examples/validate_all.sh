@@ -50,7 +50,8 @@ check "Bell QASM" run_lift export examples/quantum_bell.lif --backend qasm
 reject "unsupported LLVM graph" run_lift export examples/phi3_mini.lif --backend llvm
 reject "unsupported ONNX graph" run_lift export examples/phi3_mini.lif --backend onnx
 reject "partial estimates without opt-in" run_lift predict examples/phi3_mini.lif
-check "config pipeline" run_lift optimise examples/phi3_mini.lif --config examples/phi3_optimize.lith
+reject "incomplete Phi3 budget estimates" run_lift optimise examples/phi3_mini.lif --config examples/phi3_optimize.lith
+check "checked CPU budget pipeline" run_lift optimise examples/tensor_mlp.lif --config examples/cpu_checked.lith
 check "write optimised IR" run_lift optimise examples/phi3_mini.lif --output "$LIFT_TMP/phi3.lif"
 check "verify optimised IR" run_lift verify "$LIFT_TMP/phi3.lif"
 cat > "$LIFT_TMP/all_passes.lith" <<'EOF'

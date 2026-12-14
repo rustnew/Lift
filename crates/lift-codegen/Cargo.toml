@@ -16,6 +16,8 @@ name = "lift-codegen"
 path = "src/main.rs"
 
 [dependencies]
+lift-tensor = { workspace = true }
+lift-quantum = { workspace = true }
 lift-core = { workspace = true }
 lift-sim = { workspace = true }
 lift-opt = { workspace = true }

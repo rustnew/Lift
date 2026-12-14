@@ -1,0 +1,12 @@
+# Qualified f32/f64 CPU tensor pipeline; budgets use static estimates.
+[target]
+backend = llvm
+device = a100
+precision = fp32
+
+[budget]
+max_flops = 10000000
+max_memory_bytes = 10000000
+
+[optimisation]
+level = O2

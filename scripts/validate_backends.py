@@ -15,6 +15,7 @@ import unittest
 import numpy as np
 import onnx
 import onnxruntime as ort
+import openqasm3
 from google.protobuf import json_format, text_format
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +36,7 @@ class Backends(unittest.TestCase):
             optimized = self.path / "optimized.lif"
             subprocess.run([str(LIFT), "optimise", str(src), "--output", str(optimized)], check=True, capture_output=True, timeout=20)
             src = optimized
-        out = self.path / ("model.ll" if backend == "llvm" else "model.onnx")
+        out = self.path / {"llvm": "model.ll", "onnx": "model.onnx", "qasm": "model.qasm"}[backend]
         args = [str(LIFT), "export", str(src), "--backend", backend, "--output", str(out)]
         if fmt:
             args += ["--format", fmt]
@@ -85,6 +86,30 @@ class Backends(unittest.TestCase):
 
     def test_llvm_mlp_f32(self):
         self.mlp("f32", self.execute_llvm)
+
+    def test_qasm_standard_subset_parses_independently(self):
+        programs = [
+            '''module @bell {func @forward(%a:qubit,%b:qubit)->(bit,bit){
+            %h="quantum.h"(%a):(qubit)->qubit
+            %c,%d="quantum.cx"(%h,%b):(qubit,qubit)->(qubit,qubit)
+            %x="quantum.measure"(%c):(qubit)->bit
+            %y="quantum.measure"(%d):(qubit)->bit return %x,%y }}''',
+            '''module @u {func @forward(%a:qubit)->qubit{
+            %b="quantum.u1"(%a){angle=0.2}:(qubit)->qubit
+            %c="quantum.u2"(%b){phi=0.3,lambda=0.4}:(qubit)->qubit
+            %d="quantum.u3"(%c){theta=0.2,phi=0.3,lambda=0.4}:(qubit)->qubit return %d }}''',
+            '''module @mcx {func @forward(%a:qubit,%b:qubit,%c:qubit,%d:qubit,%e:qubit)->(qubit,qubit,qubit,qubit,qubit){
+            %f,%g,%h,%i,%j="quantum.mcx"(%a,%b,%c,%d,%e):(qubit,qubit,qubit,qubit,qubit)->(qubit,qubit,qubit,qubit,qubit)
+            return %f,%g,%h,%i,%j }}''',
+            '''module @timing {func @forward(%a:qubit)->qubit{
+            %b="quantum.delay"(%a){duration_ns=1.5}:(qubit)->qubit
+            %c="quantum.barrier"(%b):(qubit)->qubit return %c }}''',
+        ]
+        for source in programs:
+            with self.subTest(source=source):
+                qasm = self.export(source,"qasm").read_text()
+                self.assertIn('include "stdgates.inc";',qasm)
+                self.assertTrue(openqasm3.parse(qasm).statements)
 
     def test_llvm_mlp_f64(self):
         self.mlp("f64", self.execute_llvm)

@@ -30,6 +30,8 @@ pub(crate) fn is_known_pure(name: &str) -> bool {
             | "tensor.div"
             | "tensor.neg"
             | "tensor.matmul"
+            | "tensor.fused_matmul_bias"
+            | "tensor.fused_matmul_bias_relu"
             | "tensor.relu"
             | "tensor.gelu"
             | "tensor.silu"

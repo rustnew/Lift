@@ -43,6 +43,16 @@ impl ShapeInference {
         attrs: Option<&Attributes>,
     ) -> Result<Vec<TensorTypeInfo>, String> {
         match op {
+            TensorOp::FusedMatMulBias | TensorOp::FusedMatMulBiasReLU => {
+                if inputs.len() != 3 {
+                    return Err(format!("{} requires three inputs", op.name()));
+                }
+                let outputs = Self::infer_output_shape(&TensorOp::MatMul, &inputs[..2], attrs)?;
+                if broadcast_shapes(&outputs[0].shape, &inputs[2].shape)? != outputs[0].shape {
+                    return Err("fused matmul bias shape mismatch".into());
+                }
+                Ok(outputs)
+            }
             // ── Binary element-wise (broadcast) ──
             TensorOp::Add | TensorOp::Sub | TensorOp::Mul | TensorOp::Div => {
                 if inputs.len() != 2 {
@@ -451,6 +461,17 @@ impl ShapeInference {
         attrs: Option<&Attributes>,
     ) -> Option<u64> {
         match op {
+            TensorOp::FusedMatMulBias | TensorOp::FusedMatMulBiasReLU => {
+                let outputs = Self::infer_output_shape(op, inputs, attrs).ok()?;
+                let matmul = Self::compute_flops(&TensorOp::MatMul, &inputs[..2], attrs)?;
+                let elements = element_count(&outputs[0].shape)? as u64;
+                let stages = if matches!(op, TensorOp::FusedMatMulBiasReLU) {
+                    2
+                } else {
+                    1
+                };
+                matmul.checked_add(elements.checked_mul(stages)?)
+            }
             TensorOp::MatMul | TensorOp::SparseMatMul => {
                 if inputs.len() != 2 {
                     return None;
