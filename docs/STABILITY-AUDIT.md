@@ -1,5 +1,11 @@
 # Stability audit and industrial readiness
 
+This document records the **initial premortem** and its initial stabilization.
+Subsequent fixes, executable backend tests and the current supported boundaries
+are tracked in [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md). The remaining-blocker
+table below is the historical finding list, not an assertion that every defect
+is still present in the current tree.
+
 Assessment date: 2026-12-14. Baseline: local `lift-fixes` commit `65f9415`
 (workspace version 0.4.8), plus the stabilization changes accompanying this
 document. The baseline includes twelve commits beyond the common ancestor

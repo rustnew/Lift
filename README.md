@@ -19,9 +19,10 @@ verify → optimise → analyse → predict → export**.
 
 **Status:** experimental compiler infrastructure for research and controlled
 prototypes. Operation names and successful exports do not establish executable
-backend support. LLVM lowering, ONNX interoperability, complete type checking,
-and general control-flow verification still need qualification before production
-use. See the [stability audit and industrial readiness assessment](docs/STABILITY-AUDIT.md).
+backend support. A checked CPU LLVM/ONNX subset now has numerical execution
+tests; general control flow, GPU/QPU execution and the remaining operation
+catalog are outside that qualified subset. See the [supported production boundaries](docs/PRODUCTION-SUBSET.md)
+and the [initial stability audit](docs/STABILITY-AUDIT.md).
 
 ## Why LIFT?
 
@@ -50,7 +51,7 @@ way to reason about them.
 - **Semantic verification** — SSA, well-formedness, qubit linearity, and operation arity checked against dialect signatures
 - **Hardware-native gate decomposition and real qubit routing** — BFS-based SWAP insertion over device topologies, transpilation to IBM/Rigetti/IonQ/Quantinuum native gate sets
 - **Non-adjacent gate cancellation, rotation merging, and generic tensor fusion**
-- **3 export backends** — LLVM IR, ONNX (opset 21), OpenQASM 3.0 (all 48 gates)
+- **Checked CPU LLVM and binary ONNX exports** for a documented tensor subset; experimental OpenQASM formatting
 - **Cost modelling and performance prediction** — roofline analysis, GPU/QPU device profiles, energy/carbon estimation
 - **Programmatic model generation** — a `ModelBuilder` Rust API and a `lift-codegen` binary for defining models in code
 
@@ -147,9 +148,9 @@ cargo install lift-cli   # installs the `lift` binary
 lift verify examples/phi3_mini.lif
 lift analyse examples/phi3_mini.lif
 lift optimise examples/phi3_mini.lif --config examples/phi3_optimize.lith
-lift predict examples/phi3_mini.lif --device h100 --energy
+lift predict examples/phi3_mini.lif --device h100 --energy --allow-incomplete
 lift predict examples/quantum_bell.lif --quantum superconducting
-lift export examples/phi3_mini.lif --backend onnx --output model.onnx
+lift export examples/tensor_mlp.lif --backend onnx --output model.onnx
 ```
 
 Building from source instead: `git clone` this repo, then `cargo build
@@ -193,21 +194,25 @@ Defining models programmatically instead of writing `.lif` by hand: see
 
 ## Export Backends
 
-- **LLVM IR** — `--backend llvm`. Emits IR with cuBLAS/cuDNN runtime call
-  sites for all 110 tensor operations. Currently textual (not yet
-  executable) — see [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
-- **ONNX** — `--backend onnx`. Protobuf text, opset 21, 70+ operations
-  mapped to standard ONNX and `com.microsoft` extensions (attention, MoE).
-  Full op-mapping table in [docs/LIFT_Guide.md](docs/LIFT_Guide.md).
-- **OpenQASM 3.0** — `--backend qasm`. All 48 gates, targeting IBM,
-  Rigetti, IonQ, and Quantinuum native gate sets.
+- **LLVM IR** — `--backend llvm`. Executable CPU code for static contiguous
+  `f32`/`f64` primitives. Link the shipped C runtime. Unsupported types,
+  layouts, attributes and operations return errors.
+- **ONNX** — `--backend onnx`. Standard binary ModelProto when writing a
+  file; `--format text` and `--format json` expose the same model in text.
+  Opset 21, exact element types and checked operations/attributes. Models
+  are tested with the official checker and ONNX Runtime.
+- **OpenQASM 3.0** — `--backend qasm`. Experimental circuit formatting;
+  generic gates and control-flow wrappers are explicitly rejected.
+
+The exact subset, C ABI and qualification limits are in
+[PRODUCTION-SUBSET.md](docs/PRODUCTION-SUBSET.md).
 
 | Extension | Description |
 |-----------|-------------|
 | `.lif` | LIFT IR source code |
 | `.lith` | Compilation configuration |
 | `.ll` | LLVM IR export |
-| `.onnx` | ONNX export (protobuf text) |
+| `.onnx` | ONNX binary ModelProto |
 | `.qasm` | OpenQASM 3.0 export |
 
 ## Examples
@@ -218,7 +223,9 @@ programmatically generated ones (`cargo run --bin lift-codegen`). Validate
 the full pipeline end-to-end:
 
 ```bash
-bash examples/validate_all.sh   # 105 checks across every example and backend
+bash examples/validate_all.sh   # 84 smoke/capability checks
+python -m pip install -r tests/backend-requirements.txt
+python scripts/validate_backends.py   # numerical LLVM/ONNX execution checks
 ```
 
 ## Documentation

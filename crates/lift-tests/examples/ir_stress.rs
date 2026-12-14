@@ -21,6 +21,25 @@ fn main() {
         .parse()
         .unwrap();
     assert!((1..=1_000_000).contains(&count));
+    let repeats: usize = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "1".into())
+        .parse()
+        .unwrap();
+    assert!((1..=1000).contains(&repeats));
+    for iteration in 0..repeats {
+        roundtrip(count);
+        #[cfg(target_os = "linux")]
+        if repeats > 1 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            if let Some(rss) = status.lines().find(|line| line.starts_with("VmRSS:")) {
+                eprintln!("iteration={} {rss}", iteration + 1);
+            }
+        }
+    }
+}
+
+fn roundtrip(count: usize) {
     let mut source =
         "module @stress { func @chain(%v0: tensor<1x16xf32>) -> tensor<1x16xf32> {\n".to_string();
     for i in 1..=count {

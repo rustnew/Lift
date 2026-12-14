@@ -31,6 +31,9 @@ impl StringInterner {
     pub fn resolve(&self, id: StringId) -> &str {
         &self.strings[id.0 as usize]
     }
+    pub fn try_resolve(&self, id: StringId) -> Option<&str> {
+        self.strings.get(id.0 as usize).map(String::as_str)
+    }
 
     pub fn len(&self) -> usize {
         self.strings.len()
@@ -64,6 +67,9 @@ impl TypeInterner {
 
     pub fn resolve(&self, id: crate::types::TypeId) -> &crate::types::CoreType {
         &self.types[id.0 .0 as usize]
+    }
+    pub fn try_resolve(&self, id: crate::types::TypeId) -> Option<&crate::types::CoreType> {
+        self.types.get(id.0 .0 as usize)
     }
 
     pub fn len(&self) -> usize {

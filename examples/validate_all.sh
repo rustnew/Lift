@@ -1,138 +1,68 @@
-#!/bin/bash
-# ============================================================================
-# LIFT End-to-End Validation Script
-# Tests: verify → analyse → optimise → predict → export for ALL models
-# ============================================================================
-
-set -e
-
-LIFT="cargo run --bin lift --"
+#!/usr/bin/env bash
+# IR smoke tests plus explicit exporter capability boundaries. Execution
+# equivalence is checked separately by scripts/validate_backends.py.
+set -euo pipefail
+LIFT_TMP=$(mktemp -d -t lift-validation.XXXXXX)
+trap 'rm -rf "$LIFT_TMP"' EXIT
 PASS=0
 FAIL=0
-TOTAL=0
-
 check() {
     local name="$1"
-    local cmd="$2"
-    TOTAL=$((TOTAL + 1))
-    echo -n "  [$name] "
-    if eval "$cmd" > /dev/null 2>&1; then
-        echo "PASS"
+    shift
+    if "$@" > "$LIFT_TMP/check.log" 2>&1; then
         PASS=$((PASS + 1))
+        echo "PASS $name"
     else
-        echo "FAIL"
         FAIL=$((FAIL + 1))
+        echo "FAIL $name"
+        cat "$LIFT_TMP/check.log"
     fi
 }
-
-echo "╔══════════════════════════════════════════════════════════════╗"
-echo "║     LIFT — Full Pipeline Validation                         ║"
-echo "╚══════════════════════════════════════════════════════════════╝"
-echo ""
-
-# ── Step 0: Generate models from Rust code ──
-echo "── Code Generation (cargo run --bin lift-codegen) ──"
-check "codegen" "cargo run --bin lift-codegen"
-echo ""
-
-# ── Models to test ──
-MODELS=(
-    "examples/phi3_mini.lif"
-    "examples/llama2_7b.lif"
-    "examples/mistral_7b.lif"
-    "examples/bert_base.lif"
-    "examples/tensor_mlp.lif"
-    "examples/quantum_bell.lif"
-    "examples/phi3_generated.lif"
-    "examples/mlp_generated.lif"
-    "examples/resnet_generated.lif"
-    "examples/vqe_generated.lif"
-)
-
-for model in "${MODELS[@]}"; do
-    name=$(basename "$model" .lif)
-    echo "── Model: $name ──"
-
-    # Step 1: Verify
-    check "verify" "$LIFT verify $model"
-
-    # Step 2: Analyse
-    check "analyse" "$LIFT analyse $model"
-
-    # Step 3: Analyse (JSON)
-    check "analyse-json" "$LIFT analyse $model --format json"
-
-    # Step 4: Print IR
-    check "print" "$LIFT print $model"
-
-    # Step 5: Optimise (default passes)
-    check "optimise" "$LIFT optimise $model"
-
-    # Step 6: Predict (A100)
-    check "predict-a100" "$LIFT predict $model --device a100"
-
-    # Step 7: Predict (H100)
-    check "predict-h100" "$LIFT predict $model --device h100"
-
-    # Step 8: Export LLVM
-    check "export-llvm" "$LIFT export $model --backend llvm"
-
-    # Step 9: Export ONNX
-    check "export-onnx" "$LIFT export $model --backend onnx"
-
-    # Step 10: Export QASM (quantum models only)
-    check "export-qasm" "$LIFT export $model --backend qasm"
-
-    echo ""
+reject() {
+    local name="$1"
+    shift
+    if "$@" > "$LIFT_TMP/check.log" 2>&1; then
+        FAIL=$((FAIL + 1))
+        echo "FAIL $name: unsupported export unexpectedly succeeded"
+    else
+        PASS=$((PASS + 1))
+        echo "PASS $name (explicit refusal)"
+    fi
+}
+run_lift() { cargo run --locked --quiet --bin lift -- "$@"; }
+check codegen cargo run --locked --quiet --bin lift-codegen
+for name in phi3_mini llama2_7b mistral_7b bert_base tensor_mlp quantum_bell phi3_generated mlp_generated resnet_generated vqe_generated; do
+    file="examples/$name.lif"
+    check "$name verify" run_lift verify "$file"
+    check "$name analyse" run_lift analyse "$file"
+    check "$name analyse JSON" run_lift analyse "$file" --format json
+    check "$name print" run_lift print "$file"
+    check "$name optimise" run_lift optimise "$file"
+    # These are static estimates, with incompleteness explicitly acknowledged.
+    check "$name predict A100" run_lift predict "$file" --device a100 --allow-incomplete
+    check "$name predict H100" run_lift predict "$file" --device h100 --allow-incomplete
 done
-
-# ── Test with config file ──
-echo "── Config-driven optimisation ──"
-check "phi3+config" "$LIFT optimise examples/phi3_mini.lif --config examples/phi3_optimize.lith"
-check "phi3+output" "$LIFT optimise examples/phi3_mini.lif --output /tmp/phi3_opt.lif"
-echo ""
-
-# ── Test all 11 passes via config ──
-echo "── All 13 passes (config) ──"
-cat > /tmp/all_passes.lith << 'EOF'
-[target]
-backend = "llvm"
-
+for name in tensor_mlp mlp_generated; do
+    check "$name LLVM" run_lift export "examples/$name.lif" --backend llvm --output "$LIFT_TMP/$name.ll"
+    check "$name ONNX binary" run_lift export "examples/$name.lif" --backend onnx --output "$LIFT_TMP/$name.onnx"
+done
+check "Bell QASM" run_lift export examples/quantum_bell.lif --backend qasm
+reject "unsupported LLVM graph" run_lift export examples/phi3_mini.lif --backend llvm
+reject "unsupported ONNX graph" run_lift export examples/phi3_mini.lif --backend onnx
+reject "partial estimates without opt-in" run_lift predict examples/phi3_mini.lif
+check "config pipeline" run_lift optimise examples/phi3_mini.lif --config examples/phi3_optimize.lith
+check "write optimised IR" run_lift optimise examples/phi3_mini.lif --output "$LIFT_TMP/phi3.lif"
+check "verify optimised IR" run_lift verify "$LIFT_TMP/phi3.lif"
+cat > "$LIFT_TMP/all_passes.lith" <<'EOF'
 [optimisation]
 level = O3
 passes = canonicalize, constant-folding, dce, tensor-fusion, gate-cancellation, rotation-merge, flash-attention, cse, quantisation-pass, noise-aware-schedule, layout-mapping, gate-decomposition, real-routing
-max_iterations = 5
-
 [quantum]
 provider = ibm
 topology = "linear"
 num_qubits = 8
-
-[simulation]
-shape_propagation = true
-flop_counting = true
-memory_analysis = true
-noise_simulation = true
 EOF
-check "all-passes-phi3" "$LIFT optimise examples/phi3_mini.lif --config /tmp/all_passes.lith"
-check "all-passes-bell" "$LIFT optimise examples/quantum_bell.lif --config /tmp/all_passes.lith"
-echo ""
-
-# ── Summary ──
-echo "╔══════════════════════════════════════════════════════════════╗"
-echo "║  VALIDATION SUMMARY                                         ║"
-echo "╠══════════════════════════════════════════════════════════════╣"
-printf "║  Passed: %3d                                               ║\n" $PASS
-printf "║  Failed: %3d                                               ║\n" $FAIL
-printf "║  Total:  %3d                                               ║\n" $TOTAL
-echo "╚══════════════════════════════════════════════════════════════╝"
-
-if [ $FAIL -eq 0 ]; then
-    echo ""
-    echo "ALL TESTS PASSED"
-    exit 0
-else
-    echo ""
-    echo "SOME TESTS FAILED"
-    exit 1
-fi
+check "all passes Phi3" run_lift optimise examples/phi3_mini.lif --config "$LIFT_TMP/all_passes.lith"
+check "all passes Bell" run_lift optimise examples/quantum_bell.lif --config "$LIFT_TMP/all_passes.lith"
+echo "Passed: $PASS; failed: $FAIL; total: $((PASS + FAIL))"
+test "$FAIL" -eq 0

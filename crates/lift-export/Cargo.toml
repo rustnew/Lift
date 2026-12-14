@@ -14,4 +14,6 @@ categories = ["compilers", "science"]
 [dependencies]
 lift-core = { workspace = true }
 lift-quantum = { workspace = true }
+lift-tensor = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }

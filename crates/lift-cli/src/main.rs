@@ -72,6 +72,9 @@ enum Commands {
         /// Number of GPUs for energy estimation
         #[arg(long, default_value_t = 1)]
         num_gpus: usize,
+        /// Permit partial static estimates with explicit warnings
+        #[arg(long)]
+        allow_incomplete: bool,
     },
     /// Export to target backend
     Export {
@@ -84,6 +87,9 @@ enum Commands {
         /// Output file
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// ONNX encoding (binary by default when writing a file)
+        #[arg(long, value_parser = ["binary", "text", "json"])]
+        format: Option<String>,
     },
 }
 
@@ -114,6 +120,7 @@ fn main() {
             precision,
             energy,
             num_gpus,
+            allow_incomplete,
         } => cmd_predict(
             &file,
             &device,
@@ -121,12 +128,14 @@ fn main() {
             precision,
             energy,
             num_gpus,
+            allow_incomplete,
         ),
         Commands::Export {
             file,
             backend,
             output,
-        } => cmd_export(&file, &backend, output.as_deref()),
+            format,
+        } => cmd_export(&file, &backend, output.as_deref(), format.as_deref()),
     };
 
     if let Err(e) = result {
@@ -136,8 +145,17 @@ fn main() {
 }
 
 fn load_and_parse(path: &std::path::Path) -> Result<lift_core::Context, String> {
-    let source = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+    use std::io::Read;
+    const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let mut source = String::new();
+    file.take(MAX_SOURCE_BYTES + 1)
+        .read_to_string(&mut source)
+        .map_err(|e| format!("Failed to read input: {e}"))?;
+    if source.len() as u64 > MAX_SOURCE_BYTES {
+        return Err("source exceeds 64 MiB limit".into());
+    }
 
     let mut lexer = lift_ast::Lexer::new(&source);
     let tokens = lexer.tokenize().to_vec();
@@ -379,6 +397,7 @@ fn cmd_predict(
     precision: f64,
     energy: bool,
     num_gpus: usize,
+    allow_incomplete: bool,
 ) -> Result<(), String> {
     if !precision.is_finite() || precision <= 0.0 || precision > 1.0 {
         return Err("precision must be finite and in (0, 1]".into());
@@ -388,6 +407,14 @@ fn cmd_predict(
     }
     let ctx = load_and_parse(path)?;
     let report = lift_sim::analyze_module(&ctx);
+    if !report.estimates_complete {
+        if !allow_incomplete {
+            return Err("performance estimates are incomplete; inspect 'analyse' warnings or explicitly use --allow-incomplete".into());
+        }
+        for warning in &report.warnings {
+            eprintln!("Incomplete estimate: {warning}");
+        }
+    }
 
     let cost_model = match device {
         "a100" => lift_sim::cost::CostModel::a100(),
@@ -475,23 +502,51 @@ fn cmd_export(
     path: &std::path::Path,
     backend: &str,
     output_path: Option<&std::path::Path>,
+    format: Option<&str>,
 ) -> Result<(), String> {
     let ctx = load_and_parse(path)?;
 
     let output = match backend {
         "llvm" => {
-            tracing::warn!("LLVM export is an experimental runtime-call skeleton; executable lowering is not implemented");
+            if format.is_some() {
+                return Err("--format is only supported for ONNX".into());
+            }
             let exporter = lift_export::LlvmExporter::new();
-            exporter.export(&ctx).map_err(|e| format!("{}", e))?
+            exporter
+                .export(&ctx)
+                .map_err(|e| format!("{}", e))?
+                .into_bytes()
         }
         "qasm" => {
             let exporter = lift_export::QasmExporter::new();
-            exporter.export(&ctx).map_err(|e| format!("{}", e))?
+            if format.is_some() {
+                return Err("--format is only supported for ONNX".into());
+            }
+            exporter
+                .export(&ctx)
+                .map_err(|e| format!("{}", e))?
+                .into_bytes()
         }
         "onnx" => {
-            tracing::warn!("ONNX export is experimental protobuf text, not a binary .onnx model; runtime compatibility is not validated");
             let exporter = lift_export::OnnxExporter::new();
-            exporter.export(&ctx).map_err(|e| format!("{}", e))?
+            match format.unwrap_or(if output_path.is_some() {
+                "binary"
+            } else {
+                "text"
+            }) {
+                "binary" if output_path.is_none() => {
+                    return Err("binary ONNX requires --output".into())
+                }
+                "binary" => exporter.export_binary(&ctx).map_err(|e| e.to_string())?,
+                "json" => exporter
+                    .export_json(&ctx)
+                    .map_err(|e| e.to_string())?
+                    .into_bytes(),
+                _ => exporter
+                    .export(&ctx)
+                    .map_err(|e| e.to_string())?
+                    .into_bytes(),
+            }
         }
         _ => {
             return Err(format!(
@@ -505,7 +560,7 @@ fn cmd_export(
         std::fs::write(out, &output).map_err(|e| format!("Failed to write output: {}", e))?;
         println!("Exported to: {}", out.display());
     } else {
-        println!("{}", output);
+        println!("{}", String::from_utf8(output).map_err(|e| e.to_string())?);
     }
 
     Ok(())

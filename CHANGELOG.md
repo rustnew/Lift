@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — premortem follow-up
+- Replace placeholder LLVM emission with SSA-correct CPU lowering, real return handling, bounded-size arena allocation and a shipped f32/f64 runtime.
+- Emit checked binary ONNX ModelProto, text and JSON from one model; preserve unsigned/FP8/INT4 types, SiLU expansion, convolution attributes and softmax axis. Reject unsupported semantics explicitly.
+- Lower supported fused matmul/bias/ReLU nodes to standard primitives for both backends.
+- Reject forged interner handles, non-dominating cross-block captures, excessive attribute nesting, negative/missing tensor dimensions/types and leaked qubits in function IR.
+- Preserve unsigned types, operation attributes and full floating-point precision through IR generation and text round trips.
+- Separate total tensor storage from last-use live-memory estimates and expose incomplete analysis. Require explicit CLI opt-in for partial predictions.
+- Track Cargo.lock with Rust 1.80-compatible dependency resolution; add MSRV and Linux/Windows/macOS CI plus independent backend execution checks.
+- Add numerical reference comparisons, deterministic malformed-source coverage, repeated-load measurements and explicit exporter refusal tests.
+
 ### Fixed — stabilization audit
 - Repair the demo workspace manifest, missing serialization dependency, formatting and lint failures.
 - Make frontend construction transactional and reject mismatched SSA result counts and operand type annotations.

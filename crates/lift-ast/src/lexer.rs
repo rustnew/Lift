@@ -260,31 +260,34 @@ impl Lexer {
             self.advance();
         }
 
+        let mut float = false;
         if !self.at_end() && self.peek() == '.' && self.peek_next().is_ascii_digit() {
-            self.advance(); // '.'
+            float = true;
+            self.advance();
             while !self.at_end() && self.peek().is_ascii_digit() {
                 self.advance();
             }
-            // Handle exponent
-            if !self.at_end() && (self.peek() == 'e' || self.peek() == 'E') {
+        }
+        if !self.at_end() && matches!(self.peek(), 'e' | 'E') {
+            float = true;
+            self.advance();
+            if !self.at_end() && matches!(self.peek(), '+' | '-') {
                 self.advance();
-                if !self.at_end() && (self.peek() == '+' || self.peek() == '-') {
-                    self.advance();
-                }
-                while !self.at_end() && self.peek().is_ascii_digit() {
-                    self.advance();
-                }
             }
-            let text: String = self.source[start..self.pos].iter().collect();
+            while !self.at_end() && self.peek().is_ascii_digit() {
+                self.advance();
+            }
+        }
+        let text: String = self.source[start..self.pos].iter().collect();
+        if float {
             match text.parse::<f64>() {
-                Ok(v) => TokenKind::Float(v),
-                Err(e) => TokenKind::Error(format!("Invalid float: {}", e)),
+                Ok(v) if v.is_finite() => TokenKind::Float(v),
+                _ => TokenKind::Error(format!("Invalid/non-finite float: {text}")),
             }
         } else {
-            let text: String = self.source[start..self.pos].iter().collect();
             match text.parse::<i64>() {
                 Ok(v) => TokenKind::Integer(v),
-                Err(e) => TokenKind::Error(format!("Invalid integer: {}", e)),
+                Err(e) => TokenKind::Error(format!("Invalid integer: {e}")),
             }
         }
     }
@@ -295,7 +298,7 @@ impl Lexer {
         // Split when followed by digit or dtype prefix (f, i, b for bf16)
         if self.peek() == 'x' && self.pos + 1 < self.source.len() {
             let next = self.source[self.pos + 1];
-            if next.is_ascii_digit() || next == 'f' || next == 'i' || next == 'b' {
+            if next.is_ascii_digit() || matches!(next, 'f' | 'i' | 'b' | 'u' | '*' | '-') {
                 self.advance();
                 return TokenKind::Ident("x".into());
             }

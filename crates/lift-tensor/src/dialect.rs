@@ -30,7 +30,9 @@ impl Dialect for TensorDialect {
                         full_name, min_inputs, max_inputs, num_inputs
                     ));
                 }
-                let _ = num_results;
+                if has_shape_contract(&op) && num_results != 1 {
+                    return Err(format!("{full_name} expects exactly one result"));
+                }
                 Ok(())
             }
             None => Err(format!("Unknown tensor operation: {}", full_name)),
@@ -48,7 +50,7 @@ impl Dialect for TensorDialect {
             return Ok(());
         };
         // Other operations require their own shape and type semantics.
-        if !matches!(kind, TensorOp::MatMul | TensorOp::Add | TensorOp::ReLU) {
+        if !has_shape_contract(&kind) {
             return Ok(());
         }
         if op.results.len() != 1 {
@@ -73,6 +75,25 @@ impl Dialect for TensorDialect {
             .map(|&v| tensor(v))
             .collect::<Result<Vec<_>, _>>()?;
         let output = tensor(op.results[0])?;
+        if inputs.is_empty() {
+            return Err(format!("{name} requires an input"));
+        }
+        if matches!(
+            kind,
+            TensorOp::Conv1D | TensorOp::Conv2D | TensorOp::Conv3D | TensorOp::DilatedConv2D
+        ) {
+            let x = &inputs[0].shape;
+            let w = &inputs[1].shape;
+            if let (Some(a), Some(b)) = (
+                x.get(1).and_then(|d| d.static_value()),
+                w.get(1).and_then(|d| d.static_value()),
+            ) {
+                let groups = op.attrs.get_integer("groups").unwrap_or(1);
+                if groups <= 0 || b.checked_mul(groups as usize) != Some(a) {
+                    return Err(format!("{name} input channels do not match kernel/groups"));
+                }
+            }
+        }
         if inputs.iter().any(|input| input.dtype != inputs[0].dtype)
             || output.dtype != inputs[0].dtype
         {
@@ -92,4 +113,26 @@ impl Dialect for TensorDialect {
 
 pub fn register_tensor_dialect(registry: &mut lift_core::dialect::DialectRegistry) {
     registry.register(Box::new(TensorDialect));
+}
+
+fn has_shape_contract(kind: &TensorOp) -> bool {
+    matches!(
+        kind,
+        TensorOp::MatMul
+            | TensorOp::Add
+            | TensorOp::Sub
+            | TensorOp::Mul
+            | TensorOp::Div
+            | TensorOp::Neg
+            | TensorOp::ReLU
+            | TensorOp::GeLU
+            | TensorOp::SiLU
+            | TensorOp::Sigmoid
+            | TensorOp::Tanh
+            | TensorOp::Softmax
+            | TensorOp::Conv1D
+            | TensorOp::Conv2D
+            | TensorOp::Conv3D
+            | TensorOp::DilatedConv2D
+    )
 }

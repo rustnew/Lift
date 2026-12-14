@@ -350,7 +350,7 @@ fn parse_dtype(s: &str) -> Result<DataType, String> {
         "i8" => Ok(DataType::INT8),
         "i4" => Ok(DataType::INT4),
         "i2" => Ok(DataType::INT2),
-        "u8" => Ok(DataType::UINT8),
+        "u8" | "ui8" => Ok(DataType::UINT8),
         "i1" => Ok(DataType::Bool),
         "index" => Ok(DataType::Index),
         _ => Err(format!("Unknown data type: {}", s)),

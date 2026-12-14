@@ -211,7 +211,9 @@ impl<'a> Printer<'a> {
             // Attributes
             if !op.attrs.is_empty() {
                 line.push_str(" {");
-                for (i, (key, val)) in op.attrs.iter().enumerate() {
+                let mut attrs: Vec<_> = op.attrs.iter().collect();
+                attrs.sort_by_key(|(key, _)| *key);
+                for (i, (key, val)) in attrs.into_iter().enumerate() {
                     if i > 0 {
                         line.push_str(", ");
                     }
@@ -269,13 +271,21 @@ impl<'a> Printer<'a> {
         format!("{}", ty)
     }
 
-    fn format_attr(&self, attr: &Attribute) -> String {
+    pub(crate) fn format_attr(&self, attr: &Attribute) -> String {
         match attr {
             Attribute::Integer(v) => format!("{}", v),
-            Attribute::Float(v) => format!("{:.6}", v),
+            Attribute::Float(v) => format!("{v:?}"),
             Attribute::String(s) => {
                 let resolved = self.ctx.strings.resolve(*s);
-                format!("\"{}\"", resolved)
+                format!(
+                    "\"{}\"",
+                    resolved
+                        .replace('\\', "\\\\")
+                        .replace('"', "\\\"")
+                        .replace('\n', "\\n")
+                        .replace('\r', "\\r")
+                        .replace('\t', "\\t")
+                )
             }
             Attribute::Bool(b) => format!("{}", b),
             Attribute::Type(_) => "type".to_string(),

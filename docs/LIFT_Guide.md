@@ -1,3 +1,7 @@
+> Current executable backend support and calling contracts are defined in
+> [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md). Some examples below describe the
+> broader experimental operation catalog; they do not imply executable support.
+
 # Complete LIFT Framework Guide — All Features
 
 > **LIFT** — *Language for Intelligent Frameworks and Technologies*
