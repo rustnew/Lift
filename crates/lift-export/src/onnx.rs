@@ -1,710 +1,387 @@
-// ============================================================================
-// LIFT → ONNX Export
-// ============================================================================
-//
-// Generates ONNX-compatible protobuf text format (.onnx.pbtxt) and binary-
-// equivalent JSON representation (.onnx.json) from the LIFT IR.
-//
-// ONNX (Open Neural Network Exchange) is the industry-standard interchange
-// format for neural network models, supported by PyTorch, TensorFlow,
-// TensorRT, ONNX Runtime, and many others.
-//
-// The exporter maps LIFT tensor operations to ONNX operator set opset 21.
-// ============================================================================
-
-use lift_core::context::Context;
-use lift_core::types::{CoreType, DataType, Dimension, TypeData};
-use std::fmt::Write;
+//! Checked, single-function ONNX interchange. Unsupported semantics are errors.
+use lift_core::{
+    attributes::{Attribute, Attributes},
+    types::{DataType, Dimension, MemoryLayout, TypeId},
+    Context,
+};
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum OnnxExportError {
-    #[error("Unsupported operation for ONNX export: {0}")]
+    #[error("Unsupported ONNX operation or semantics: {0}")]
     UnsupportedOp(String),
-    #[error("Export error: {0}")]
+    #[error("ONNX export: {0}")]
     General(String),
-}
-
-/// ONNX data type enum values (from onnx.proto TensorProto.DataType)
-#[derive(Debug, Clone, Copy)]
-#[repr(i32)]
-enum OnnxDataType {
-    Float = 1,
-    // Uint8 = 2,
-    Int8 = 3,
-    // Uint16 = 4,
-    Int16 = 5,
-    Int32 = 6,
-    Int64 = 7,
-    // String = 8,
-    Bool = 9,
-    Float16 = 10,
-    Double = 11,
-    // Uint32 = 12,
-    // Uint64 = 13,
-    // Complex64 = 14,
-    // Complex128 = 15,
-    BFloat16 = 16,
-    // Float8E4M3FN = 17,
-    // Float8E5M2 = 19,
-}
-
-fn lift_dtype_to_onnx(dt: &DataType) -> OnnxDataType {
-    match dt {
-        DataType::FP64 => OnnxDataType::Double,
-        DataType::FP32 => OnnxDataType::Float,
-        DataType::FP16 => OnnxDataType::Float16,
-        DataType::BF16 => OnnxDataType::BFloat16,
-        DataType::FP8E4M3 | DataType::FP8E5M2 => OnnxDataType::Float16,
-        DataType::INT64 => OnnxDataType::Int64,
-        DataType::INT32 => OnnxDataType::Int32,
-        DataType::INT16 => OnnxDataType::Int16,
-        DataType::INT8 | DataType::INT4 | DataType::INT2 => OnnxDataType::Int8,
-        DataType::UINT8 => OnnxDataType::Int8,
-        DataType::Bool => OnnxDataType::Bool,
-        DataType::Index => OnnxDataType::Int64,
-    }
-}
-
-/// Map a LIFT tensor op name to ONNX op type and domain.
-fn lift_op_to_onnx(op_name: &str) -> Option<(&str, &str)> {
-    // Returns (onnx_op_type, domain)
-    // domain "" = standard ONNX domain
-    // domain "com.microsoft" = Microsoft extensions
-    let mapping = match op_name {
-        // Arithmetic
-        "tensor.add" => ("Add", ""),
-        "tensor.sub" => ("Sub", ""),
-        "tensor.mul" => ("Mul", ""),
-        "tensor.div" => ("Div", ""),
-        "tensor.neg" => ("Neg", ""),
-        "tensor.abs" => ("Abs", ""),
-        "tensor.sqrt" => ("Sqrt", ""),
-        "tensor.exp" => ("Exp", ""),
-        "tensor.log" => ("Log", ""),
-        "tensor.pow" => ("Pow", ""),
-        "tensor.floor" => ("Floor", ""),
-        "tensor.ceil" => ("Ceil", ""),
-        "tensor.clip" => ("Clip", ""),
-        "tensor.sin" => ("Sin", ""),
-        "tensor.cos" => ("Cos", ""),
-
-        // MatMul / Gemm
-        "tensor.matmul" => ("MatMul", ""),
-        "tensor.linear" => ("Gemm", ""),
-
-        // Activations
-        "tensor.relu" => ("Relu", ""),
-        "tensor.gelu" => ("Gelu", ""),
-        // SiLU is expanded into Sigmoid+Mul nodes at emission time (it is
-        // not a single ONNX op); this entry only feeds the "is this op
-        // mappable at all" check below.
-        "tensor.silu" => ("Sigmoid", ""),
-        "tensor.sigmoid" => ("Sigmoid", ""),
-        "tensor.tanh" => ("Tanh", ""),
-        "tensor.softmax" => ("Softmax", ""),
-        "tensor.leaky_relu" => ("LeakyRelu", ""),
-        "tensor.elu" => ("Elu", ""),
-
-        // Normalisation
-        "tensor.layernorm" => ("LayerNormalization", ""),
-        "tensor.rmsnorm" => ("SimplifiedLayerNormalization", "com.microsoft"),
-        "tensor.batchnorm" => ("BatchNormalization", ""),
-        "tensor.groupnorm" => ("GroupNormalization", ""),
-
-        // Convolution
-        "tensor.conv1d" => ("Conv", ""),
-        "tensor.conv2d" => ("Conv", ""),
-        "tensor.conv3d" => ("Conv", ""),
-
-        // Pooling
-        "tensor.maxpool2d" => ("MaxPool", ""),
-        "tensor.avgpool2d" => ("AveragePool", ""),
-        "tensor.global_avgpool" => ("GlobalAveragePool", ""),
-        "tensor.global_maxpool" => ("GlobalMaxPool", ""),
-
-        // Shape manipulation
-        "tensor.reshape" => ("Reshape", ""),
-        "tensor.transpose" => ("Transpose", ""),
-        "tensor.concat" => ("Concat", ""),
-        "tensor.flatten" => ("Flatten", ""),
-        "tensor.squeeze" => ("Squeeze", ""),
-        "tensor.unsqueeze" => ("Unsqueeze", ""),
-        "tensor.gather" => ("Gather", ""),
-        "tensor.scatter" => ("ScatterElements", ""),
-        "tensor.split" => ("Split", ""),
-        "tensor.slice" => ("Slice", ""),
-        "tensor.pad" => ("Pad", ""),
-
-        // Embedding / Reduce
-        "tensor.embedding" => ("Gather", ""),
-        "tensor.reduce_sum" => ("ReduceSum", ""),
-        "tensor.reduce_mean" => ("ReduceMean", ""),
-        "tensor.reduce_max" => ("ReduceMax", ""),
-
-        // Attention (use Microsoft extensions)
-        "tensor.attention" => ("Attention", "com.microsoft"),
-        "tensor.multi_head_attention" => ("MultiHeadAttention", "com.microsoft"),
-        "tensor.grouped_query_attention" => ("GroupQueryAttention", "com.microsoft"),
-        "tensor.flash_attention" => ("MultiHeadAttention", "com.microsoft"),
-        "tensor.cross_attention" => ("MultiHeadAttention", "com.microsoft"),
-        "tensor.sliding_window_attention" => ("MultiHeadAttention", "com.microsoft"),
-        "tensor.paged_attention" => ("Attention", "com.microsoft"),
-
-        // Quantization
-        "tensor.quantize" => ("QuantizeLinear", ""),
-        "tensor.dequantize" => ("DequantizeLinear", ""),
-
-        // MoE
-        "tensor.moe_dispatch" => ("MoE", "com.microsoft"),
-        "tensor.moe_combine" => ("MoE", "com.microsoft"),
-
-        // Fused (map to subgraph or ms domain)
-        "tensor.fused_matmul_bias_relu" => ("FusedMatMul", "com.microsoft"),
-        "tensor.fused_matmul_bias" => ("FusedMatMul", "com.microsoft"),
-        "tensor.fused_linear_gelu" => ("FusedMatMul", "com.microsoft"),
-        "tensor.fused_linear_silu" => ("FusedMatMul", "com.microsoft"),
-
-        // Dropout
-        "tensor.dropout" => ("Dropout", ""),
-
-        _ => return None,
-    };
-    Some(mapping)
 }
 
 #[derive(Debug)]
 pub struct OnnxExporter {
     opset_version: i64,
-    ir_version: i64,
-    producer: String,
 }
-
-impl OnnxExporter {
-    pub fn new() -> Self {
-        Self {
-            opset_version: 21,
-            ir_version: 9,
-            producer: "LIFT Compiler Framework".to_string(),
-        }
-    }
-
-    pub fn with_opset(mut self, version: i64) -> Self {
-        self.opset_version = version;
-        self
-    }
-
-    /// Export LIFT IR to ONNX protobuf text format.
-    pub fn export(&self, ctx: &Context) -> Result<String, OnnxExportError> {
-        let mut out = String::new();
-
-        // ONNX ModelProto header
-        let _ = writeln!(out, "# ONNX Model — Generated by LIFT Compiler Framework");
-        let _ = writeln!(out, "# Opset version: {}", self.opset_version);
-        let _ = writeln!(out, "# IR version: {}", self.ir_version);
-        let _ = writeln!(out);
-
-        for module in &ctx.modules {
-            let mod_name = ctx.strings.resolve(module.name).to_string();
-
-            let _ = writeln!(out, "ir_version: {}", self.ir_version);
-            let _ = writeln!(out, "producer_name: \"{}\"", self.producer);
-            let _ = writeln!(out, "producer_version: \"0.3.0\"");
-            let _ = writeln!(out, "domain: \"\"");
-            let _ = writeln!(out, "model_version: 1");
-            let _ = writeln!(out, "doc_string: \"LIFT model: {}\"", mod_name);
-            let _ = writeln!(out);
-
-            // Opset imports
-            let _ = writeln!(out, "opset_import {{");
-            let _ = writeln!(out, "  domain: \"\"");
-            let _ = writeln!(out, "  version: {}", self.opset_version);
-            let _ = writeln!(out, "}}");
-            let _ = writeln!(out, "opset_import {{");
-            let _ = writeln!(out, "  domain: \"com.microsoft\"");
-            let _ = writeln!(out, "  version: 1");
-            let _ = writeln!(out, "}}");
-            let _ = writeln!(out);
-
-            // Graph
-            let _ = writeln!(out, "graph {{");
-            let _ = writeln!(out, "  name: \"{}\"", mod_name);
-            let _ = writeln!(out);
-
-            let mut node_counter = 0usize;
-            let mut graph_inputs: Vec<String> = Vec::new();
-            let mut graph_outputs: Vec<String> = Vec::new();
-            let mut value_info_entries: Vec<String> = Vec::new();
-
-            for func in &module.functions {
-                let fname = ctx.strings.resolve(func.name).to_string();
-
-                // Collect function params as graph inputs
-                for (pi, param_ty) in func.params.iter().enumerate() {
-                    let input_name = format!("{}_input{}", fname, pi);
-                    graph_inputs.push(self.format_value_info(&input_name, ctx, *param_ty));
-                }
-
-                // Collect return types as graph outputs
-                for (ri, ret_ty) in func.returns.iter().enumerate() {
-                    let output_name = format!("{}_output{}", fname, ri);
-                    graph_outputs.push(self.format_value_info(&output_name, ctx, *ret_ty));
-                }
-
-                // Walk the ops
-                if let Some(region_key) = func.body {
-                    if let Some(region) = ctx.get_region(region_key) {
-                        for &block_key in &region.blocks {
-                            if let Some(block) = ctx.get_block(block_key) {
-                                // Map block args to named values
-                                let mut val_names = std::collections::HashMap::new();
-                                for (ai, &arg_val) in block.args.iter().enumerate() {
-                                    val_names.insert(arg_val, format!("{}_input{}", fname, ai));
-                                }
-
-                                for &op_key in &block.ops {
-                                    if let Some(op) = ctx.get_op(op_key) {
-                                        let op_name = ctx.strings.resolve(op.name).to_string();
-
-                                        // Skip core.return — it just identifies output
-                                        if op_name == "core.return" {
-                                            // Map the inputs of return as graph outputs
-                                            for (ri, &inp) in op.inputs.iter().enumerate() {
-                                                let out_name = format!("{}_output{}", fname, ri);
-                                                if let Some(src_name) = val_names.get(&inp) {
-                                                    // Alias
-                                                    let _ = writeln!(
-                                                        out,
-                                                        "  # output {} -> {}",
-                                                        out_name, src_name
-                                                    );
-                                                }
-                                            }
-                                            continue;
-                                        }
-
-                                        // Map LIFT op to ONNX
-                                        let (onnx_op, domain) = match lift_op_to_onnx(&op_name) {
-                                            Some(pair) => pair,
-                                            None => {
-                                                // Emit as custom op
-                                                let _ = writeln!(out, "  # WARNING: unmapped op {} — emitted as custom", op_name);
-                                                (&op_name as &str, "ai.lift")
-                                            }
-                                        };
-
-                                        let node_name = format!("{}_{}", fname, node_counter);
-
-                                        // Input names
-                                        let input_names: Vec<String> = op
-                                            .inputs
-                                            .iter()
-                                            .map(|&v| {
-                                                val_names
-                                                    .get(&v)
-                                                    .cloned()
-                                                    .unwrap_or_else(|| format!("v_{:?}", v))
-                                            })
-                                            .collect();
-
-                                        // Result names
-                                        let result_names: Vec<String> = op
-                                            .results
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(i, &v)| {
-                                                let name = format!("{}_r{}", node_name, i);
-                                                val_names.insert(v, name.clone());
-
-                                                // Collect intermediate value type info
-                                                if let Some(val) = ctx.get_value(v) {
-                                                    value_info_entries.push(
-                                                        self.format_value_info(&name, ctx, val.ty),
-                                                    );
-                                                }
-
-                                                name
-                                            })
-                                            .collect();
-
-                                        // SiLU(x) = x * sigmoid(x) is not a
-                                        // single ONNX op: emitting it as a
-                                        // bare `Sigmoid` node (as the name
-                                        // mapping above does) computes
-                                        // sigmoid(x), not x*sigmoid(x) — a
-                                        // different function at every input
-                                        // (e.g. silu(0)=0 but sigmoid(0)=0.5).
-                                        // Expand it into the two ONNX nodes
-                                        // that actually implement it.
-                                        if op_name == "tensor.silu" {
-                                            let sigmoid_out = format!("{}_sigmoid", node_name);
-                                            let _ = writeln!(out, "  node {{");
-                                            for iname in &input_names {
-                                                let _ = writeln!(out, "    input: \"{}\"", iname);
-                                            }
-                                            let _ =
-                                                writeln!(out, "    output: \"{}\"", sigmoid_out);
-                                            let _ = writeln!(
-                                                out,
-                                                "    name: \"{}_sigmoid\"",
-                                                node_name
-                                            );
-                                            let _ = writeln!(out, "    op_type: \"Sigmoid\"");
-                                            let _ = writeln!(out, "  }}");
-                                            let _ = writeln!(out);
-
-                                            let _ = writeln!(out, "  node {{");
-                                            for iname in &input_names {
-                                                let _ = writeln!(out, "    input: \"{}\"", iname);
-                                            }
-                                            let _ = writeln!(out, "    input: \"{}\"", sigmoid_out);
-                                            for rname in &result_names {
-                                                let _ = writeln!(out, "    output: \"{}\"", rname);
-                                            }
-                                            let _ = writeln!(out, "    name: \"{}\"", node_name);
-                                            let _ = writeln!(out, "    op_type: \"Mul\"");
-                                            let _ = writeln!(out, "  }}");
-                                            let _ = writeln!(out);
-
-                                            node_counter += 1;
-                                            continue;
-                                        }
-
-                                        // Emit node
-                                        let _ = writeln!(out, "  node {{");
-                                        for iname in &input_names {
-                                            let _ = writeln!(out, "    input: \"{}\"", iname);
-                                        }
-                                        for rname in &result_names {
-                                            let _ = writeln!(out, "    output: \"{}\"", rname);
-                                        }
-                                        let _ = writeln!(out, "    name: \"{}\"", node_name);
-                                        let _ = writeln!(out, "    op_type: \"{}\"", onnx_op);
-                                        if !domain.is_empty() {
-                                            let _ = writeln!(out, "    domain: \"{}\"", domain);
-                                        }
-                                        let _ = writeln!(out, "  }}");
-                                        let _ = writeln!(out);
-
-                                        node_counter += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Graph inputs
-            let _ = writeln!(out, "  # === Graph Inputs ===");
-            for gi in &graph_inputs {
-                let _ = writeln!(out, "{}", gi);
-            }
-            let _ = writeln!(out);
-
-            // Graph outputs
-            let _ = writeln!(out, "  # === Graph Outputs ===");
-            for go in &graph_outputs {
-                let _ = writeln!(out, "{}", go);
-            }
-            let _ = writeln!(out);
-
-            // Intermediate value info
-            if !value_info_entries.is_empty() {
-                let _ = writeln!(out, "  # === Value Info ===");
-                for vi in &value_info_entries {
-                    let _ = writeln!(out, "{}", vi);
-                }
-                let _ = writeln!(out);
-            }
-
-            let _ = writeln!(out, "}}");
-        }
-
-        Ok(out)
-    }
-
-    /// Export to ONNX-compatible JSON (for tools that consume JSON ONNX).
-    pub fn export_json(&self, ctx: &Context) -> Result<String, OnnxExportError> {
-        let mut out = String::new();
-
-        let _ = writeln!(out, "{{");
-        let _ = writeln!(out, "  \"irVersion\": {},", self.ir_version);
-        let _ = writeln!(out, "  \"producerName\": \"{}\",", self.producer);
-        let _ = writeln!(out, "  \"producerVersion\": \"0.3.0\",");
-        let _ = writeln!(out, "  \"opsetImport\": [");
-        let _ = writeln!(
-            out,
-            "    {{ \"domain\": \"\", \"version\": {} }},",
-            self.opset_version
-        );
-        let _ = writeln!(
-            out,
-            "    {{ \"domain\": \"com.microsoft\", \"version\": 1 }}"
-        );
-        let _ = writeln!(out, "  ],");
-
-        for module in &ctx.modules {
-            let mod_name = ctx.strings.resolve(module.name).to_string();
-
-            let _ = writeln!(out, "  \"graph\": {{");
-            let _ = writeln!(out, "    \"name\": \"{}\",", mod_name);
-
-            // Nodes
-            let _ = writeln!(out, "    \"node\": [");
-            let mut nodes: Vec<String> = Vec::new();
-
-            for func in &module.functions {
-                let fname = ctx.strings.resolve(func.name).to_string();
-                let mut val_names = std::collections::HashMap::new();
-                let mut node_counter = 0usize;
-
-                if let Some(region_key) = func.body {
-                    if let Some(region) = ctx.get_region(region_key) {
-                        for &block_key in &region.blocks {
-                            if let Some(block) = ctx.get_block(block_key) {
-                                for (ai, &arg_val) in block.args.iter().enumerate() {
-                                    val_names.insert(arg_val, format!("{}_input{}", fname, ai));
-                                }
-
-                                for &op_key in &block.ops {
-                                    if let Some(op) = ctx.get_op(op_key) {
-                                        let op_name = ctx.strings.resolve(op.name).to_string();
-                                        if op_name == "core.return" {
-                                            continue;
-                                        }
-
-                                        let (onnx_op, domain) = lift_op_to_onnx(&op_name)
-                                            .unwrap_or((&op_name, "ai.lift"));
-
-                                        let node_name = format!("{}_{}", fname, node_counter);
-
-                                        let input_names: Vec<String> = op
-                                            .inputs
-                                            .iter()
-                                            .map(|&v| {
-                                                val_names
-                                                    .get(&v)
-                                                    .cloned()
-                                                    .unwrap_or_else(|| format!("v_{:?}", v))
-                                            })
-                                            .collect();
-
-                                        let result_names: Vec<String> = op
-                                            .results
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(i, &v)| {
-                                                let name = format!("{}_r{}", node_name, i);
-                                                val_names.insert(v, name.clone());
-                                                name
-                                            })
-                                            .collect();
-
-                                        if op_name == "tensor.silu" {
-                                            // See export()'s comment: SiLU(x)
-                                            // = x * sigmoid(x) is not one
-                                            // ONNX op, so emit Sigmoid then
-                                            // Mul rather than a bare Sigmoid
-                                            // (which computes a different
-                                            // function at every input).
-                                            let sigmoid_out = format!("{}_sigmoid", node_name);
-                                            let inputs_json: Vec<String> = input_names
-                                                .iter()
-                                                .map(|n| format!("\"{}\"", n))
-                                                .collect();
-                                            let outputs_json: Vec<String> = result_names
-                                                .iter()
-                                                .map(|n| format!("\"{}\"", n))
-                                                .collect();
-                                            nodes.push(format!(
-                                                "      {{ \"name\": \"{}_sigmoid\", \"opType\": \"Sigmoid\", \"input\": [{}], \"output\": [\"{}\"] }}",
-                                                node_name,
-                                                inputs_json.join(", "),
-                                                sigmoid_out
-                                            ));
-                                            let mul_inputs: Vec<String> = inputs_json
-                                                .iter()
-                                                .cloned()
-                                                .chain(std::iter::once(format!(
-                                                    "\"{}\"",
-                                                    sigmoid_out
-                                                )))
-                                                .collect();
-                                            nodes.push(format!(
-                                                "      {{ \"name\": \"{}\", \"opType\": \"Mul\", \"input\": [{}], \"output\": [{}] }}",
-                                                node_name,
-                                                mul_inputs.join(", "),
-                                                outputs_json.join(", ")
-                                            ));
-                                            node_counter += 1;
-                                            continue;
-                                        }
-
-                                        let mut node_json = String::new();
-                                        let _ = write!(node_json, "      {{");
-                                        let _ = write!(node_json, " \"name\": \"{}\",", node_name);
-                                        let _ = write!(node_json, " \"opType\": \"{}\",", onnx_op);
-                                        if !domain.is_empty() {
-                                            let _ =
-                                                write!(node_json, " \"domain\": \"{}\",", domain);
-                                        }
-                                        let inputs_json: Vec<String> = input_names
-                                            .iter()
-                                            .map(|n| format!("\"{}\"", n))
-                                            .collect();
-                                        let outputs_json: Vec<String> = result_names
-                                            .iter()
-                                            .map(|n| format!("\"{}\"", n))
-                                            .collect();
-                                        let _ = write!(
-                                            node_json,
-                                            " \"input\": [{}],",
-                                            inputs_json.join(", ")
-                                        );
-                                        let _ = write!(
-                                            node_json,
-                                            " \"output\": [{}]",
-                                            outputs_json.join(", ")
-                                        );
-                                        let _ = write!(node_json, " }}");
-                                        nodes.push(node_json);
-
-                                        node_counter += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            let _ = writeln!(out, "{}", nodes.join(",\n"));
-            let _ = writeln!(out, "    ],");
-
-            // Graph inputs
-            let _ = writeln!(out, "    \"input\": [");
-            let mut inputs: Vec<String> = Vec::new();
-            for func in &module.functions {
-                let fname = ctx.strings.resolve(func.name).to_string();
-                for (pi, param_ty) in func.params.iter().enumerate() {
-                    let name = format!("{}_input{}", fname, pi);
-                    inputs.push(self.format_json_value_info(&name, ctx, *param_ty));
-                }
-            }
-            let _ = writeln!(out, "{}", inputs.join(",\n"));
-            let _ = writeln!(out, "    ],");
-
-            // Graph outputs
-            let _ = writeln!(out, "    \"output\": [");
-            let mut outputs: Vec<String> = Vec::new();
-            for func in &module.functions {
-                let fname = ctx.strings.resolve(func.name).to_string();
-                for (ri, ret_ty) in func.returns.iter().enumerate() {
-                    let name = format!("{}_output{}", fname, ri);
-                    outputs.push(self.format_json_value_info(&name, ctx, *ret_ty));
-                }
-            }
-            let _ = writeln!(out, "{}", outputs.join(",\n"));
-            let _ = writeln!(out, "    ]");
-
-            let _ = writeln!(out, "  }}");
-        }
-
-        let _ = writeln!(out, "}}");
-        Ok(out)
-    }
-
-    fn format_value_info(
-        &self,
-        name: &str,
-        ctx: &Context,
-        type_key: lift_core::types::TypeId,
-    ) -> String {
-        let mut info = String::new();
-        let _ = writeln!(info, "  input {{");
-        let _ = writeln!(info, "    name: \"{}\"", name);
-        let _ = writeln!(info, "    type {{");
-        let _ = writeln!(info, "      tensor_type {{");
-
-        match ctx.resolve_type(type_key) {
-            CoreType::Opaque {
-                data: TypeData::Tensor(tensor_info),
-                ..
-            } => {
-                let onnx_dt = lift_dtype_to_onnx(&tensor_info.dtype);
-                let _ = writeln!(info, "        elem_type: {}", onnx_dt as i32);
-                let _ = writeln!(info, "        shape {{");
-                for dim in &tensor_info.shape {
-                    match dim {
-                        Dimension::Constant(s) => {
-                            let _ = writeln!(info, "          dim {{ dim_value: {} }}", s);
-                        }
-                        _ => {
-                            let _ = writeln!(info, "          dim {{ dim_param: \"?\" }}");
-                        }
-                    }
-                }
-                let _ = writeln!(info, "        }}");
-            }
-            _ => {
-                let _ = writeln!(info, "        elem_type: 1"); // default float
-            }
-        }
-
-        let _ = writeln!(info, "      }}");
-        let _ = writeln!(info, "    }}");
-        let _ = write!(info, "  }}");
-        info
-    }
-
-    fn format_json_value_info(
-        &self,
-        name: &str,
-        ctx: &Context,
-        type_key: lift_core::types::TypeId,
-    ) -> String {
-        let mut info = String::new();
-        let _ = write!(info, "      {{ \"name\": \"{}\"", name);
-
-        match ctx.resolve_type(type_key) {
-            CoreType::Opaque {
-                data: TypeData::Tensor(tensor_info),
-                ..
-            } => {
-                let onnx_dt = lift_dtype_to_onnx(&tensor_info.dtype);
-                let dims: Vec<String> = tensor_info
-                    .shape
-                    .iter()
-                    .map(|d| match d {
-                        Dimension::Constant(s) => s.to_string(),
-                        _ => "\"?\"".to_string(),
-                    })
-                    .collect();
-                let _ = write!(
-                    info,
-                    ", \"type\": {{ \"tensorType\": {{ \"elemType\": {}, \"shape\": [{}] }} }}",
-                    onnx_dt as i32,
-                    dims.join(", ")
-                );
-            }
-            _ => {
-                let _ = write!(
-                    info,
-                    ", \"type\": {{ \"tensorType\": {{ \"elemType\": 1 }} }}"
-                );
-            }
-        }
-
-        let _ = write!(info, " }}");
-        info
-    }
-}
-
 impl Default for OnnxExporter {
     fn default() -> Self {
         Self::new()
     }
+}
+impl OnnxExporter {
+    pub fn new() -> Self {
+        Self { opset_version: 21 }
+    }
+    pub fn with_opset(mut self, version: i64) -> Self {
+        self.opset_version = version;
+        self
+    }
+    pub fn export(&self, ctx: &Context) -> Result<String, OnnxExportError> {
+        Ok(text_message(&self.model(ctx)?, 0))
+    }
+    pub fn export_json(&self, ctx: &Context) -> Result<String, OnnxExportError> {
+        serde_json::to_string_pretty(&self.model(ctx)?)
+            .map_err(|e| OnnxExportError::General(e.to_string()))
+    }
+    /// Standard binary ModelProto, loadable directly by ONNX Runtime.
+    pub fn export_binary(&self, ctx: &Context) -> Result<Vec<u8>, OnnxExportError> {
+        Ok(encode(&self.model(ctx)?, Message::Model))
+    }
+    fn model(&self, ctx: &Context) -> Result<Value, OnnxExportError> {
+        let normalized = crate::expand_tensor_fusions(ctx).map_err(OnnxExportError::General)?;
+        let ctx = &normalized;
+        let fail = |s: &str| OnnxExportError::General(s.into());
+        if self.opset_version != 21 {
+            return Err(fail("only the validated opset 21 contract is supported"));
+        }
+        crate::validate_tensor_context(ctx).map_err(OnnxExportError::General)?;
+        if ctx.modules.len() != 1 || ctx.modules[0].functions.len() != 1 {
+            return Err(OnnxExportError::UnsupportedOp(
+                "export requires exactly one module and one function".into(),
+            ));
+        }
+        let func = &ctx.modules[0].functions[0];
+        let region = func
+            .body
+            .and_then(|r| ctx.regions.get(r))
+            .ok_or_else(|| fail("function body required"))?;
+        if region.blocks.len() != 1 {
+            return Err(fail("multi-block graphs are unsupported"));
+        }
+        let block = &ctx.blocks[region.blocks[0]];
+        if block.ops.len() != ctx.ops.len() || ctx.regions.len() != 1 || ctx.blocks.len() != 1 {
+            return Err(fail("detached or nested graph contents are unsupported"));
+        }
+        let fname = ctx.strings.resolve(func.name);
+        let mut names = HashMap::new();
+        let mut inputs = Vec::new();
+        for (i, (&arg, &ty)) in block.args.iter().zip(&func.params).enumerate() {
+            let name = format!("{fname}_input{i}");
+            inputs.push(value_info(ctx, &name, ty)?);
+            names.insert(arg, name);
+        }
+        let mut nodes = Vec::new();
+        let mut outputs = Vec::new();
+        let mut infos = Vec::new();
+        for (i, &key) in block.ops.iter().enumerate() {
+            let op = &ctx.ops[key];
+            let name = ctx.op_name(key);
+            let args = op
+                .inputs
+                .iter()
+                .map(|v| {
+                    names
+                        .get(v)
+                        .cloned()
+                        .ok_or_else(|| fail("unresolved SSA producer"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if name == "core.return" {
+                for (&v, n) in op.inputs.iter().zip(&args) {
+                    outputs.push(value_info(ctx, n, ctx.values[v].ty)?);
+                }
+                continue;
+            }
+            if op.results.len() != 1 {
+                return Err(fail("tensor operation must have one result"));
+            }
+            let result = format!("{fname}_{i}_r0");
+            infos.push(value_info(ctx, &result, ctx.values[op.results[0]].ty)?);
+            let mut attrs = Vec::new();
+            let kind = match name {
+                "tensor.matmul" => "MatMul",
+                "tensor.add" => "Add",
+                "tensor.sub" => "Sub",
+                "tensor.mul" => "Mul",
+                "tensor.div" => "Div",
+                "tensor.neg" => "Neg",
+                "tensor.relu" => "Relu",
+                "tensor.sigmoid" => "Sigmoid",
+                "tensor.tanh" => "Tanh",
+                "tensor.silu" => "SiLU",
+                "tensor.softmax" => "Softmax",
+                "tensor.conv2d" => "Conv",
+                _ => return Err(OnnxExportError::UnsupportedOp(name.into())),
+            };
+            let allowed: &[&str] = match kind {
+                "Conv" => &["stride", "padding", "dilation", "groups"],
+                "Softmax" => &["axis"],
+                _ => &[],
+            };
+            if op.attrs.iter().any(|(k, _)| !allowed.contains(&k.as_str())) {
+                return Err(OnnxExportError::UnsupportedOp(format!(
+                    "unhandled attributes on {name}"
+                )));
+            }
+            // Operator support is qualified for floating tensors. Identity
+            // graphs still preserve every representable element type exactly.
+            for &v in op.inputs.iter().chain(&op.results) {
+                if ctx
+                    .get_tensor_info(ctx.values[v].ty)
+                    .is_some_and(|t| t.shape.iter().any(|d| d.static_value().is_none()))
+                {
+                    return Err(OnnxExportError::UnsupportedOp(
+                        "computational export currently requires static shapes".into(),
+                    ));
+                }
+                if !matches!(
+                    ctx.get_tensor_info(ctx.values[v].ty).map(|t| t.dtype),
+                    Some(DataType::FP32 | DataType::FP64)
+                ) {
+                    return Err(OnnxExportError::UnsupportedOp(format!(
+                        "{name} requires f32/f64"
+                    )));
+                }
+            }
+            if kind == "Conv" {
+                for (src, dst, default, count) in [
+                    ("stride", "strides", 1, 2),
+                    ("padding", "pads", 0, 4),
+                    ("dilation", "dilations", 1, 2),
+                ] {
+                    let n = integer(&op.attrs, src, default)?;
+                    if n < 0 || (src != "padding" && n == 0) {
+                        return Err(fail("invalid convolution parameter"));
+                    }
+                    attrs.push(json!({"name":dst,"type":7,"ints":vec![n.to_string();count]}));
+                }
+                let groups = integer(&op.attrs, "groups", 1)?;
+                if groups != 1 {
+                    return Err(OnnxExportError::UnsupportedOp("grouped convolution".into()));
+                }
+                attrs.push(json!({"name":"group","type":2,"i":groups.to_string()}));
+            }
+            if kind == "Softmax" {
+                let axis = integer(&op.attrs, "axis", -1)?;
+                let rank = ctx
+                    .get_tensor_info(ctx.values[op.inputs[0]].ty)
+                    .unwrap()
+                    .shape
+                    .len() as i64;
+                if axis < -rank || axis >= rank {
+                    return Err(fail("softmax axis is out of range"));
+                }
+                attrs.push(json!({"name":"axis","type":2,"i":axis.to_string()}));
+            }
+            let node_name = format!("{fname}_{i}");
+            if kind == "SiLU" {
+                let tmp = format!("{node_name}_sigmoid");
+                nodes.push(json!({"name":format!("{node_name}_sigmoid"),"opType":"Sigmoid","input":args,"output":[tmp]}));
+                nodes.push(json!({"name":node_name,"opType":"Mul","input":[args[0],tmp],"output":[result]}));
+            } else {
+                nodes.push(json!({"name":node_name,"opType":kind,"input":args,"output":[result],"attribute":attrs}));
+            }
+            names.insert(op.results[0], result);
+        }
+        if outputs.is_empty() {
+            return Err(fail("at least one graph output is required"));
+        }
+        Ok(
+            json!({"irVersion":"10","producerName":"LIFT","producerVersion":env!("CARGO_PKG_VERSION"),
+            "opsetImport":[{"domain":"","version":self.opset_version.to_string()}],
+            "graph":{"name":ctx.strings.resolve(ctx.modules[0].name),"node":nodes,"input":inputs,"output":outputs,"valueInfo":infos}}),
+        )
+    }
+}
+fn integer(attrs: &Attributes, key: &str, default: i64) -> Result<i64, OnnxExportError> {
+    match attrs.get(key) {
+        None => Ok(default),
+        Some(Attribute::Integer(n)) => Ok(*n),
+        _ => Err(OnnxExportError::General(format!(
+            "{key} must be an integer"
+        ))),
+    }
+}
+fn value_info(ctx: &Context, name: &str, ty: TypeId) -> Result<Value, OnnxExportError> {
+    let info = ctx
+        .get_tensor_info(ty)
+        .ok_or_else(|| OnnxExportError::UnsupportedOp("tensor type required".into()))?;
+    if !matches!(info.layout, MemoryLayout::Contiguous | MemoryLayout::NCHW) {
+        return Err(OnnxExportError::UnsupportedOp(
+            "non-contiguous/NCHW tensor layout".into(),
+        ));
+    }
+    let dtype = match info.dtype {
+        DataType::FP32 => 1,
+        DataType::UINT8 => 2,
+        DataType::INT8 => 3,
+        DataType::INT16 => 5,
+        DataType::INT32 => 6,
+        DataType::INT64 | DataType::Index => 7,
+        DataType::Bool => 9,
+        DataType::FP16 => 10,
+        DataType::FP64 => 11,
+        DataType::BF16 => 16,
+        DataType::FP8E4M3 => 17,
+        DataType::FP8E5M2 => 19,
+        DataType::INT4 => 22,
+        DataType::INT2 => {
+            return Err(OnnxExportError::UnsupportedOp(
+                "ONNX opset 21 has no INT2 tensor type".into(),
+            ))
+        }
+    };
+    let dims = info
+        .shape
+        .iter()
+        .map(|d| match d {
+            Dimension::Constant(n) => i64::try_from(*n)
+                .map(|n| json!({"dimValue":n.to_string()}))
+                .map_err(|_| OnnxExportError::General("dimension exceeds i64".into())),
+            Dimension::Symbolic(s) => Ok(json!({"dimParam":s})),
+            Dimension::Product(_) => {
+                Err(OnnxExportError::UnsupportedOp("product dimension".into()))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({"name":name,"type":{"tensorType":{"elemType":dtype,"shape":{"dim":dims}}}}))
+}
+
+fn field_name(key: &str) -> &str {
+    match key {
+        "irVersion" => "ir_version",
+        "producerName" => "producer_name",
+        "producerVersion" => "producer_version",
+        "opsetImport" => "opset_import",
+        "opType" => "op_type",
+        "valueInfo" => "value_info",
+        "tensorType" => "tensor_type",
+        "elemType" => "elem_type",
+        "dimValue" => "dim_value",
+        "dimParam" => "dim_param",
+        _ => key,
+    }
+}
+fn text_message(value: &Value, level: usize) -> String {
+    let mut out = String::new();
+    for (key, value) in value.as_object().unwrap() {
+        let values = if let Value::Array(a) = value {
+            a.clone()
+        } else {
+            vec![value.clone()]
+        };
+        for v in values {
+            let pad = " ".repeat(level);
+            let field = field_name(key);
+            if v.is_object() {
+                out.push_str(&format!(
+                    "{pad}{field} {{\n{}{pad}}}\n",
+                    text_message(&v, level + 2)
+                ));
+            } else {
+                let scalar = if matches!(
+                    key.as_str(),
+                    "irVersion" | "version" | "dimValue" | "i" | "ints"
+                ) {
+                    v.as_str().unwrap().to_string()
+                } else {
+                    v.to_string()
+                };
+                out.push_str(&format!("{pad}{field}: {scalar}\n"));
+            }
+        }
+    }
+    out
+}
+
+// Minimal ModelProto wire encoder. Field numbers are ONNX's published protobuf
+// schema; the external checker/runtime tests validate the emitted wire format.
+#[derive(Clone, Copy)]
+enum Message {
+    Model,
+    Graph,
+    Node,
+    Attribute,
+    Info,
+    Type,
+    TensorType,
+    Shape,
+    Dim,
+    Opset,
+}
+fn encode(value: &Value, kind: Message) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (key, v) in value.as_object().unwrap() {
+        let (number, child, integer) = match (kind, key.as_str()) {
+            (Message::Model, "irVersion") => (1, None, true),
+            (Message::Model, "producerName") => (2, None, false),
+            (Message::Model, "producerVersion") => (3, None, false),
+            (Message::Model, "graph") => (7, Some(Message::Graph), false),
+            (Message::Model, "opsetImport") => (8, Some(Message::Opset), false),
+            (Message::Graph, "node") => (1, Some(Message::Node), false),
+            (Message::Graph, "name") => (2, None, false),
+            (Message::Graph, "input") => (11, Some(Message::Info), false),
+            (Message::Graph, "output") => (12, Some(Message::Info), false),
+            (Message::Graph, "valueInfo") => (13, Some(Message::Info), false),
+            (Message::Node, "input") => (1, None, false),
+            (Message::Node, "output") => (2, None, false),
+            (Message::Node, "name") => (3, None, false),
+            (Message::Node, "opType") => (4, None, false),
+            (Message::Node, "attribute") => (5, Some(Message::Attribute), false),
+            (Message::Attribute, "name") => (1, None, false),
+            (Message::Attribute, "i") => (3, None, true),
+            (Message::Attribute, "ints") => (8, None, true),
+            (Message::Attribute, "type") => (20, None, true),
+            (Message::Info, "name") => (1, None, false),
+            (Message::Info, "type") => (2, Some(Message::Type), false),
+            (Message::Type, "tensorType") => (1, Some(Message::TensorType), false),
+            (Message::TensorType, "elemType") => (1, None, true),
+            (Message::TensorType, "shape") => (2, Some(Message::Shape), false),
+            (Message::Shape, "dim") => (1, Some(Message::Dim), false),
+            (Message::Dim, "dimValue") => (1, None, true),
+            (Message::Dim, "dimParam") => (2, None, false),
+            (Message::Opset, "domain") => (1, None, false),
+            (Message::Opset, "version") => (2, None, true),
+            _ => unreachable!("internal ONNX field {key}"),
+        };
+        let list = if let Value::Array(a) = v {
+            a.clone()
+        } else {
+            vec![v.clone()]
+        };
+        for v in list {
+            varint((number << 3) | if integer { 0 } else { 2 }, &mut out);
+            if integer {
+                let n = v
+                    .as_i64()
+                    .unwrap_or_else(|| v.as_str().unwrap().parse().unwrap());
+                varint(n as u64, &mut out);
+            } else {
+                let bytes = if let Some(child) = child {
+                    encode(&v, child)
+                } else {
+                    v.as_str().unwrap().as_bytes().to_vec()
+                };
+                varint(bytes.len() as u64, &mut out);
+                out.extend(bytes);
+            }
+        }
+    }
+    out
+}
+fn varint(mut n: u64, out: &mut Vec<u8>) {
+    while n >= 128 {
+        out.push((n as u8 & 127) | 128);
+        n >>= 7;
+    }
+    out.push(n as u8);
 }
 
 #[cfg(test)]
@@ -716,9 +393,7 @@ mod tests {
         let ctx = Context::new();
         let exporter = OnnxExporter::new();
         let result = exporter.export(&ctx);
-        assert!(result.is_ok());
-        let text = result.unwrap();
-        assert!(text.contains("ONNX Model") || text.is_empty());
+        assert!(result.is_err());
     }
 
     #[test]
@@ -726,24 +401,7 @@ mod tests {
         let ctx = Context::new();
         let exporter = OnnxExporter::new();
         let result = exporter.export_json(&ctx);
-        assert!(result.is_ok());
-        let text = result.unwrap();
-        assert!(text.contains("irVersion"));
-    }
-
-    #[test]
-    fn test_lift_op_mapping() {
-        assert_eq!(lift_op_to_onnx("tensor.matmul"), Some(("MatMul", "")));
-        assert_eq!(lift_op_to_onnx("tensor.relu"), Some(("Relu", "")));
-        assert_eq!(
-            lift_op_to_onnx("tensor.layernorm"),
-            Some(("LayerNormalization", ""))
-        );
-        assert_eq!(
-            lift_op_to_onnx("tensor.grouped_query_attention"),
-            Some(("GroupQueryAttention", "com.microsoft"))
-        );
-        assert!(lift_op_to_onnx("unknown.op").is_none());
+        assert!(result.is_err());
     }
 
     #[test]
@@ -774,10 +432,20 @@ mod tests {
         assert!(pbtxt.contains("MatMul"));
         assert!(pbtxt.contains("test_onnx"));
         assert!(pbtxt.contains("opset_import"));
+        assert!(
+            pbtxt.contains("output {\n    name: \"forward_0_r0\""),
+            "{pbtxt}"
+        );
+        assert!(
+            pbtxt.contains("value_info {\n    name: \"forward_0_r0\""),
+            "{pbtxt}"
+        );
 
         let json = exporter.export_json(&ctx).unwrap();
         assert!(json.contains("MatMul"));
         assert!(json.contains("test_onnx"));
+        assert!(json.contains("\"name\": \"forward_0_r0\""), "{json}");
+        assert!(!json.contains("\"name\": \"forward_output0\""), "{json}");
     }
 
     /// Regression test: `tensor.silu` used to export as a bare `Sigmoid`

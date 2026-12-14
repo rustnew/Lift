@@ -15,9 +15,25 @@ fn spatial_param(attrs: Option<&Attributes>, key: &str, default: i64) -> i64 {
 
 /// Standard convolution/pooling output-length formula:
 /// `floor((in + 2*padding - dilation*(kernel-1) - 1) / stride) + 1`.
-fn conv_output_dim(input: i64, kernel: i64, stride: i64, padding: i64, dilation: i64) -> i64 {
-    let numerator = input + 2 * padding - dilation * (kernel - 1) - 1;
-    (numerator.max(0) / stride.max(1)) + 1
+fn conv_output_dim(
+    input: i64,
+    kernel: i64,
+    stride: i64,
+    padding: i64,
+    dilation: i64,
+) -> Result<i64, String> {
+    if input < 0 || kernel <= 0 || stride <= 0 || padding < 0 || dilation <= 0 {
+        return Err("invalid convolution/pooling dimensions or parameters".into());
+    }
+    // i128 holds every intermediate product of two nonnegative i64 values.
+    let numerator = i128::from(input) + 2 * i128::from(padding)
+        - i128::from(dilation) * (i128::from(kernel) - 1)
+        - 1;
+    if numerator < 0 {
+        return Err("convolution/pooling kernel exceeds padded input".into());
+    }
+    i64::try_from(numerator / i128::from(stride) + 1)
+        .map_err(|_| "convolution/pooling output dimension overflows".into())
 }
 
 impl ShapeInference {
@@ -171,13 +187,15 @@ impl ShapeInference {
                 let cout = kernel[0].clone();
                 let h_out = match (&input[2], &kernel[2]) {
                     (Dimension::Constant(ih), Dimension::Constant(kh)) => Dimension::Constant(
-                        conv_output_dim(*ih as i64, *kh as i64, stride, padding, dilation) as usize,
+                        conv_output_dim(*ih as i64, *kh as i64, stride, padding, dilation)?
+                            as usize,
                     ),
                     _ => Dimension::Symbolic("H_out".into()),
                 };
                 let w_out = match (&input[3], &kernel[3]) {
                     (Dimension::Constant(iw), Dimension::Constant(kw)) => Dimension::Constant(
-                        conv_output_dim(*iw as i64, *kw as i64, stride, padding, dilation) as usize,
+                        conv_output_dim(*iw as i64, *kw as i64, stride, padding, dilation)?
+                            as usize,
                     ),
                     _ => Dimension::Symbolic("W_out".into()),
                 };
@@ -206,7 +224,8 @@ impl ShapeInference {
                 let cout = kernel[0].clone();
                 let l_out = match (&input[2], &kernel[2]) {
                     (Dimension::Constant(il), Dimension::Constant(kl)) => Dimension::Constant(
-                        conv_output_dim(*il as i64, *kl as i64, stride, padding, dilation) as usize,
+                        conv_output_dim(*il as i64, *kl as i64, stride, padding, dilation)?
+                            as usize,
                     ),
                     _ => Dimension::Symbolic("L_out".into()),
                 };
@@ -233,14 +252,17 @@ impl ShapeInference {
                 let n = input[0].clone();
                 let cout = kernel[0].clone();
                 let dims: Vec<Dimension> = (2..5)
-                    .map(|i| match (&input[i], &kernel[i]) {
-                        (Dimension::Constant(iv), Dimension::Constant(kv)) => Dimension::Constant(
-                            conv_output_dim(*iv as i64, *kv as i64, stride, padding, dilation)
-                                as usize,
-                        ),
-                        _ => Dimension::Symbolic(format!("dim{}_out", i)),
+                    .map(|i| {
+                        Ok(match (&input[i], &kernel[i]) {
+                            (Dimension::Constant(iv), Dimension::Constant(kv)) => {
+                                Dimension::Constant(conv_output_dim(
+                                    *iv as i64, *kv as i64, stride, padding, dilation,
+                                )? as usize)
+                            }
+                            _ => Dimension::Symbolic(format!("dim{}_out", i)),
+                        })
                     })
-                    .collect();
+                    .collect::<Result<Vec<_>, String>>()?;
                 Ok(vec![TensorTypeInfo {
                     shape: vec![n, cout, dims[0].clone(), dims[1].clone(), dims[2].clone()],
                     dtype: inputs[0].dtype,
@@ -276,13 +298,13 @@ impl ShapeInference {
                     let stride = spatial_param(attrs, "stride", kh as i64);
                     out[2] = Dimension::Constant(conv_output_dim(
                         *ih as i64, kh as i64, stride, padding, 1,
-                    ) as usize);
+                    )? as usize);
                 }
                 if let (Some(kw), Dimension::Constant(iw)) = (kw, &input[3]) {
                     let stride = spatial_param(attrs, "stride", kw as i64);
                     out[3] = Dimension::Constant(conv_output_dim(
                         *iw as i64, kw as i64, stride, padding, 1,
-                    ) as usize);
+                    )? as usize);
                 }
                 Ok(vec![TensorTypeInfo {
                     shape: out,
@@ -438,13 +460,8 @@ impl ShapeInference {
                 let m = a.get(a.len().checked_sub(2)?)?.static_value()? as u64;
                 let k = a.last()?.static_value()? as u64;
                 let n = b.last()?.static_value()? as u64;
-                let batch: u64 = a[..a.len() - 2]
-                    .iter()
-                    .filter_map(|d| d.static_value())
-                    .map(|v| v as u64)
-                    .product::<u64>()
-                    .max(1);
-                Some(2 * batch * m * n * k)
+                let batch = element_count(&a[..a.len() - 2])? as u64;
+                checked_product(&[2, batch, m, n, k])
             }
 
             TensorOp::Add | TensorOp::Sub | TensorOp::Mul | TensorOp::Div => {
@@ -471,7 +488,7 @@ impl ShapeInference {
                     return None;
                 }
                 let n = element_count(&inputs[0].shape)? as u64;
-                Some(8 * n)
+                n.checked_mul(8)
             }
 
             TensorOp::Softmax => {
@@ -479,7 +496,7 @@ impl ShapeInference {
                     return None;
                 }
                 let n = element_count(&inputs[0].shape)? as u64;
-                Some(5 * n)
+                n.checked_mul(5)
             }
 
             TensorOp::LayerNorm
@@ -490,7 +507,7 @@ impl ShapeInference {
                     return None;
                 }
                 let n = element_count(&inputs[0].shape)? as u64;
-                Some(7 * n)
+                n.checked_mul(7)
             }
 
             TensorOp::BatchNorm => {
@@ -498,7 +515,7 @@ impl ShapeInference {
                     return None;
                 }
                 let n = element_count(&inputs[0].shape)? as u64;
-                Some(5 * n)
+                n.checked_mul(5)
             }
 
             TensorOp::Linear => {
@@ -507,15 +524,10 @@ impl ShapeInference {
                 }
                 let x = &inputs[0].shape;
                 let w = &inputs[1].shape;
-                let m: u64 = x[..x.len() - 1]
-                    .iter()
-                    .filter_map(|d| d.static_value())
-                    .map(|v| v as u64)
-                    .product::<u64>()
-                    .max(1);
+                let m = element_count(x.get(..x.len().checked_sub(1)?)?)? as u64;
                 let k = x.last()?.static_value()? as u64;
                 let n = w.last()?.static_value()? as u64;
-                Some(2 * m * n * k + n)
+                checked_product(&[2, m, n, k])?.checked_add(n)
             }
 
             TensorOp::Conv2D | TensorOp::DepthwiseConv2D | TensorOp::DilatedConv2D => {
@@ -523,14 +535,14 @@ impl ShapeInference {
                     return None;
                 }
                 let kernel = &inputs[1].shape;
-                let cout = kernel[0].static_value()? as u64;
-                let cin = kernel[1].static_value()? as u64;
-                let kh = kernel[2].static_value()? as u64;
-                let kw = kernel[3].static_value()? as u64;
+                let cout = kernel.first()?.static_value()? as u64;
+                let cin = kernel.get(1)?.static_value()? as u64;
+                let kh = kernel.get(2)?.static_value()? as u64;
+                let kw = kernel.get(3)?.static_value()? as u64;
                 let input = &inputs[0].shape;
-                let n = input[0].static_value()? as u64;
-                let ih = input[2].static_value()? as u64;
-                let iw = input[3].static_value()? as u64;
+                let n = input.first()?.static_value()? as u64;
+                let ih = input.get(2)?.static_value()? as u64;
+                let iw = input.get(3)?.static_value()? as u64;
                 let stride = spatial_param(attrs, "stride", 1);
                 let padding = spatial_param(attrs, "padding", 0);
                 let dilation = spatial_param(
@@ -542,9 +554,11 @@ impl ShapeInference {
                         1
                     },
                 );
-                let oh = conv_output_dim(ih as i64, kh as i64, stride, padding, dilation) as u64;
-                let ow = conv_output_dim(iw as i64, kw as i64, stride, padding, dilation) as u64;
-                Some(2 * n * cout * cin * kh * kw * oh * ow)
+                let oh =
+                    conv_output_dim(ih as i64, kh as i64, stride, padding, dilation).ok()? as u64;
+                let ow =
+                    conv_output_dim(iw as i64, kw as i64, stride, padding, dilation).ok()? as u64;
+                checked_product(&[2, n, cout, cin, kh, kw, oh, ow])
             }
 
             TensorOp::Conv1D => {
@@ -552,17 +566,18 @@ impl ShapeInference {
                     return None;
                 }
                 let kernel = &inputs[1].shape;
-                let cout = kernel[0].static_value()? as u64;
-                let cin = kernel[1].static_value()? as u64;
-                let k = kernel[2].static_value()? as u64;
+                let cout = kernel.first()?.static_value()? as u64;
+                let cin = kernel.get(1)?.static_value()? as u64;
+                let k = kernel.get(2)?.static_value()? as u64;
                 let input = &inputs[0].shape;
-                let n = input[0].static_value()? as u64;
-                let il = input[2].static_value()? as u64;
+                let n = input.first()?.static_value()? as u64;
+                let il = input.get(2)?.static_value()? as u64;
                 let stride = spatial_param(attrs, "stride", 1);
                 let padding = spatial_param(attrs, "padding", 0);
                 let dilation = spatial_param(attrs, "dilation", 1);
-                let ol = conv_output_dim(il as i64, k as i64, stride, padding, dilation) as u64;
-                Some(2 * n * cout * cin * k * ol)
+                let ol =
+                    conv_output_dim(il as i64, k as i64, stride, padding, dilation).ok()? as u64;
+                checked_product(&[2, n, cout, cin, k, ol])
             }
 
             TensorOp::Conv3D => {
@@ -583,10 +598,13 @@ impl ShapeInference {
                 let stride = spatial_param(attrs, "stride", 1);
                 let padding = spatial_param(attrs, "padding", 0);
                 let dilation = spatial_param(attrs, "dilation", 1);
-                let od = conv_output_dim(id as i64, kd as i64, stride, padding, dilation) as u64;
-                let oh = conv_output_dim(ih as i64, kh as i64, stride, padding, dilation) as u64;
-                let ow = conv_output_dim(iw as i64, kw as i64, stride, padding, dilation) as u64;
-                Some(2 * n * cout * cin * kd * kh * kw * od * oh * ow)
+                let od =
+                    conv_output_dim(id as i64, kd as i64, stride, padding, dilation).ok()? as u64;
+                let oh =
+                    conv_output_dim(ih as i64, kh as i64, stride, padding, dilation).ok()? as u64;
+                let ow =
+                    conv_output_dim(iw as i64, kw as i64, stride, padding, dilation).ok()? as u64;
+                checked_product(&[2, n, cout, cin, kd, kh, kw, od, oh, ow])
             }
 
             // Attention variants: 2*B*H*(S^2*D + S*D^2)
@@ -604,15 +622,15 @@ impl ShapeInference {
                 if shape.len() < 3 {
                     return None;
                 }
-                let b = shape[0].static_value().unwrap_or(1) as u64;
+                let b = shape[0].static_value()? as u64;
                 let s = shape[shape.len() - 2].static_value()? as u64;
                 let d = shape.last()?.static_value()? as u64;
                 let h = if shape.len() >= 4 {
-                    shape[1].static_value().unwrap_or(1) as u64
+                    shape[1].static_value()? as u64
                 } else {
                     1
                 };
-                Some(4 * b * h * s * s * d)
+                checked_product(&[4, b, h, s, s, d])
             }
 
             // Recurrent
@@ -623,7 +641,7 @@ impl ShapeInference {
                 }
                 let input_size = inputs[0].shape.last()?.static_value()? as u64;
                 let hidden_size = inputs[1].shape.last()?.static_value()? as u64;
-                Some(8 * (input_size + hidden_size) * hidden_size)
+                checked_product(&[8, input_size.checked_add(hidden_size)?, hidden_size])
             }
 
             TensorOp::GRUCell => {
@@ -632,7 +650,7 @@ impl ShapeInference {
                 }
                 let input_size = inputs[0].shape.last()?.static_value()? as u64;
                 let hidden_size = inputs[1].shape.last()?.static_value()? as u64;
-                Some(6 * (input_size + hidden_size) * hidden_size)
+                checked_product(&[6, input_size.checked_add(hidden_size)?, hidden_size])
             }
 
             TensorOp::RNNCell => {
@@ -641,7 +659,7 @@ impl ShapeInference {
                 }
                 let input_size = inputs[0].shape.last()?.static_value()? as u64;
                 let hidden_size = inputs[1].shape.last()?.static_value()? as u64;
-                Some(2 * (input_size + hidden_size) * hidden_size)
+                checked_product(&[2, input_size.checked_add(hidden_size)?, hidden_size])
             }
 
             // FFT: 5*N*log2(N)
@@ -654,7 +672,7 @@ impl ShapeInference {
                     return Some(0);
                 }
                 let log2n = (n as f64).log2().ceil() as u64;
-                Some(5 * n * log2n)
+                checked_product(&[5, n, log2n])
             }
 
             // Pooling
@@ -686,19 +704,14 @@ impl ShapeInference {
         inputs: &[&TensorTypeInfo],
         attrs: Option<&Attributes>,
     ) -> Option<u64> {
-        let input_bytes: u64 = inputs
-            .iter()
-            .filter_map(|i| tensor_bytes(i).map(|b| b as u64))
-            .sum();
-        let output_bytes: u64 = Self::infer_output_shape(op, inputs, attrs)
-            .ok()
-            .map(|outs| {
-                outs.iter()
-                    .filter_map(|o| tensor_info_bytes(o).map(|b| b as u64))
-                    .sum()
-            })
-            .unwrap_or(0);
-        Some(input_bytes + output_bytes)
+        let input_bytes = inputs.iter().try_fold(0u64, |sum, info| {
+            sum.checked_add(tensor_bytes(info)? as u64)
+        })?;
+        let outputs = Self::infer_output_shape(op, inputs, attrs).ok()?;
+        let output_bytes = outputs.iter().try_fold(0u64, |sum, info| {
+            sum.checked_add(tensor_bytes(info)? as u64)
+        })?;
+        input_bytes.checked_add(output_bytes)
     }
 }
 
@@ -752,11 +765,13 @@ fn element_count(shape: &[Dimension]) -> Option<usize> {
 }
 
 fn tensor_bytes(info: &TensorTypeInfo) -> Option<usize> {
-    Some(element_count(&info.shape)? * info.dtype.byte_size())
+    element_count(&info.shape)?.checked_mul(info.dtype.byte_size())
 }
 
-fn tensor_info_bytes(info: &TensorTypeInfo) -> Option<usize> {
-    tensor_bytes(info)
+fn checked_product(values: &[u64]) -> Option<u64> {
+    values
+        .iter()
+        .try_fold(1u64, |product, value| product.checked_mul(*value))
 }
 
 #[cfg(test)]
@@ -764,6 +779,47 @@ mod tests {
     use super::*;
     use lift_core::attributes::Attribute;
     use lift_core::types::{DataType, MemoryLayout};
+
+    #[test]
+    fn oversized_estimates_are_unknown_instead_of_overflowing() {
+        let a = make_tensor(vec![usize::MAX, 2], DataType::FP32);
+        let b = make_tensor(vec![2, 4], DataType::FP32);
+        assert_eq!(
+            ShapeInference::compute_flops(&TensorOp::MatMul, &[&a, &b], None),
+            None
+        );
+        assert_eq!(
+            ShapeInference::compute_memory_bytes(&TensorOp::ReLU, &[&a], None),
+            None
+        );
+        let bytes_overflow = make_tensor(vec![usize::MAX / 2], DataType::FP32);
+        assert_eq!(
+            ShapeInference::compute_memory_bytes(&TensorOp::ReLU, &[&bytes_overflow], None),
+            None
+        );
+    }
+
+    #[test]
+    fn malformed_convolution_and_scalar_linear_estimates_do_not_panic() {
+        let scalar = make_tensor(vec![], DataType::FP32);
+        let short = make_tensor(vec![1], DataType::FP32);
+        assert_eq!(
+            ShapeInference::compute_flops(&TensorOp::Linear, &[&scalar, &short], None),
+            None
+        );
+        assert_eq!(
+            ShapeInference::compute_flops(&TensorOp::Conv2D, &[&short, &short], None),
+            None
+        );
+    }
+
+    #[test]
+    fn invalid_or_overflowing_spatial_dimensions_are_rejected() {
+        assert!(conv_output_dim(4, 3, 0, 0, 1).is_err());
+        assert!(conv_output_dim(2, 3, 1, 0, 1).is_err());
+        assert!(conv_output_dim(i64::MAX, 1, 1, i64::MAX, 1).is_err());
+        assert_eq!(conv_output_dim(8, 3, 2, 1, 1).unwrap(), 4);
+    }
 
     fn make_tensor(shape: Vec<usize>, dtype: DataType) -> TensorTypeInfo {
         TensorTypeInfo {

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — premortem follow-up
+- Replace placeholder LLVM emission with SSA-correct CPU lowering, real return handling, bounded-size arena allocation and a shipped f32/f64 runtime.
+- Emit checked binary ONNX ModelProto, text and JSON from one model; preserve unsigned/FP8/INT4 types, SiLU expansion, convolution attributes and softmax axis. Reject unsupported semantics explicitly.
+- Lower supported fused matmul/bias/ReLU nodes to standard primitives for both backends.
+- Reject forged interner handles, non-dominating cross-block captures, excessive attribute nesting, negative/missing tensor dimensions/types and leaked qubits in function IR.
+- Preserve unsigned types, operation attributes and full floating-point precision through IR generation and text round trips.
+- Separate total tensor storage from last-use live-memory estimates and expose incomplete analysis. Require explicit CLI opt-in for partial predictions.
+- Track Cargo.lock with Rust 1.80-compatible dependency resolution; add MSRV and Linux/Windows/macOS CI plus independent backend execution checks.
+- Add numerical reference comparisons, deterministic malformed-source coverage, repeated-load measurements and explicit exporter refusal tests.
+
+### Fixed — stabilization audit
+- Repair the demo workspace manifest, missing serialization dependency, formatting and lint failures.
+- Make frontend construction transactional and reject mismatched SSA result counts and operand type annotations.
+- Validate function entry/return boundaries, terminator placement and SSA ownership back-references.
+- Restore the complete IR and clear analyses on failed or panicking managed passes; stop the pipeline and reject invalid pass results.
+- Verify CLI inputs before analysis, optimization and export; return a failure status without writing output after a failed pass. Keep diagnostics on stderr.
+- Preserve operations with unknown effects during DCE and skip constant folds that overflow or require unsupported rounding semantics.
+- Route quantum gates using declared SSA wires and restore logical output placement. Reject missing routing resources without modifying the context.
+- Preserve parameterized tensor chains and batch-normalization statistics when a fused representation cannot carry them.
+- Check shape/FLOP/memory arithmetic, reject invalid spatial parameters, and warn about incomplete or overflowing estimates.
+- Reject non-finite quantum rotations without changing the state.
+
+### Added
+- Adversarial IR and CLI regression tests, a reproducible large-graph workload,
+  and an [industrial readiness audit](docs/STABILITY-AUDIT.md).
+
 ### Planned (v0.5)
 - State-vector quantum simulator (CPU, up to ~25 qubits)
 - Tensor interpreter (numpy-like execution of tensor ops)

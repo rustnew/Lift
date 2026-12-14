@@ -19,6 +19,16 @@ impl IrBuilder {
     }
 
     pub fn build_program(&mut self, ctx: &mut Context, program: &Program) -> Result<(), String> {
+        let before = ctx.clone();
+        let result = self.build_program_inner(ctx, program);
+        if result.is_err() {
+            *ctx = before;
+            self.value_map.clear();
+        }
+        result
+    }
+
+    fn build_program_inner(&mut self, ctx: &mut Context, program: &Program) -> Result<(), String> {
         for directive in &program.dialect_directives {
             let _ = ctx.intern_string(&directive.name);
         }
@@ -46,6 +56,8 @@ impl IrBuilder {
         ctx: &mut Context,
         func: &FuncDecl,
     ) -> Result<FunctionData, String> {
+        // SSA names are scoped to a function, not to the builder or module.
+        self.value_map.clear();
         let name_id = ctx.intern_string(&func.name);
 
         let param_types: Vec<_> = func
@@ -69,6 +81,9 @@ impl IrBuilder {
 
         // Create block arguments for function parameters
         for (i, param) in func.params.iter().enumerate() {
+            if self.value_map.contains_key(&param.name) {
+                return Err(format!("Duplicate SSA name: %{}", param.name));
+            }
             let val = ctx.create_block_arg(block, param_types[i]);
             self.value_map.insert(param.name.clone(), val);
         }
@@ -100,6 +115,12 @@ impl IrBuilder {
         block: lift_core::blocks::BlockKey,
         op: &OpAssign,
     ) -> Result<(), String> {
+        let mut new_names = std::collections::HashSet::new();
+        for name in &op.results {
+            if self.value_map.contains_key(name) || !new_names.insert(name) {
+                return Err(format!("Duplicate SSA name: %{}", name));
+            }
+        }
         // Resolve input operands
         let mut inputs = Vec::new();
         for operand in &op.operands {
@@ -145,6 +166,23 @@ impl IrBuilder {
 
         // Resolve result types from type signature
         let result_types = if let Some(sig) = &op.type_sig {
+            if sig.inputs.len() != inputs.len() {
+                return Err(format!(
+                    "{} declares {} input types for {} operands",
+                    op.op_name,
+                    sig.inputs.len(),
+                    inputs.len()
+                ));
+            }
+            for (&input, declared) in inputs.iter().zip(&sig.inputs) {
+                let declared = self.resolve_type_expr(ctx, declared)?;
+                if ctx.value_type(input) != Some(declared) {
+                    return Err(format!(
+                        "{} input type annotation does not match its operand",
+                        op.op_name
+                    ));
+                }
+            }
             sig.outputs
                 .iter()
                 .map(|t| self.resolve_type_expr(ctx, t))
@@ -152,6 +190,14 @@ impl IrBuilder {
         } else {
             Vec::new()
         };
+        if result_types.len() != op.results.len() {
+            return Err(format!(
+                "{} has {} result names but {} result types",
+                op.op_name,
+                op.results.len(),
+                result_types.len()
+            ));
+        }
 
         // Parse dialect from op name
         let (dialect, _op_short) = op.op_name.split_once('.').unwrap_or(("core", &op.op_name));
@@ -304,7 +350,7 @@ fn parse_dtype(s: &str) -> Result<DataType, String> {
         "i8" => Ok(DataType::INT8),
         "i4" => Ok(DataType::INT4),
         "i2" => Ok(DataType::INT2),
-        "u8" => Ok(DataType::UINT8),
+        "u8" | "ui8" => Ok(DataType::UINT8),
         "i1" => Ok(DataType::Bool),
         "index" => Ok(DataType::Index),
         _ => Err(format!("Unknown data type: {}", s)),
@@ -314,6 +360,56 @@ fn parse_dtype(s: &str) -> Result<DataType, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_redefined_ssa_names() {
+        for source in [
+            r#"module @m { func @f(%x: f32, %x: f32) -> f32 { return %x } }"#,
+            r#"module @m { func @f(%x: f32) -> f32 {
+                %x = "tensor.relu"(%x) : (f32) -> f32
+                return %x
+            } }"#,
+            r#"module @m { func @f(%x: f32) -> f32 {
+                %a, %a = "test.pair"(%x) : (f32) -> (f32, f32)
+                return %a
+            } }"#,
+        ] {
+            let program = crate::parse_source(source).expect("source should parse");
+            let error = IrBuilder::new()
+                .build_program(&mut Context::new(), &program)
+                .expect_err("duplicate SSA names must be rejected");
+            assert!(error.contains("Duplicate SSA name"), "{error}");
+        }
+    }
+
+    #[test]
+    fn function_values_do_not_leak_into_the_next_function() {
+        let source = r#"
+module @test {
+    func @first(%x: f32) -> f32 { return %x }
+    func @second() -> f32 { return %x }
+}
+"#;
+        let program = crate::parse_source(source).expect("source should parse");
+        let error = IrBuilder::new()
+            .build_program(&mut Context::new(), &program)
+            .expect_err("a value from another function must be undefined");
+        assert!(error.contains("Undefined value in return: %x"), "{error}");
+    }
+
+    #[test]
+    fn functions_can_reuse_the_same_local_names() {
+        let source = r#"
+module @test {
+    func @first(%x: f32) -> f32 { return %x }
+    func @second(%x: f32) -> f32 { return %x }
+}
+"#;
+        let program = crate::parse_source(source).expect("source should parse");
+        let mut ctx = Context::new();
+        IrBuilder::new().build_program(&mut ctx, &program).unwrap();
+        assert!(lift_core::verifier::verify(&ctx).is_ok());
+    }
     use crate::lexer::Lexer;
     use crate::parser::Parser;
 

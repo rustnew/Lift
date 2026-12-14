@@ -305,10 +305,14 @@ impl QasmExporter {
                         }
                         // Control flow and generic
                         QuantumGate::IfElse => {
-                            let _ = writeln!(output, "// if-else control flow");
+                            return Err(QasmExportError::UnsupportedGate(
+                                "if-else requires control-flow lowering".into(),
+                            ));
                         }
                         QuantumGate::ParamGate => {
-                            let _ = writeln!(output, "// parameterised gate: {}", op_name);
+                            return Err(QasmExportError::UnsupportedGate(
+                                "generic parameterized gate requires an explicit definition".into(),
+                            ));
                         }
                     }
 

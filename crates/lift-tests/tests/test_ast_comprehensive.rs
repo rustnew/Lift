@@ -320,6 +320,7 @@ module @mlp {
         return %h3
     }
 }
+
 "#,
     );
     assert!(lift_core::verifier::verify(&ctx).is_ok());
@@ -363,4 +364,151 @@ module @test {
     assert!(printed.contains("tensor.relu"));
     assert!(printed.contains("tensor<4xf32>"));
     assert!(printed.contains("core.return"));
+}
+
+#[test]
+fn return_type_must_match_function_signature() {
+    let ctx = parse_and_build(
+        r#"module @m {
+        func @f(%x: tensor<4xf32>) -> tensor<8xf32> { return %x }
+    }"#,
+    );
+    let errors = lift_core::verifier::verify(&ctx).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| matches!(e, lift_core::verifier::VerifyError::TypeMismatch { .. })));
+}
+
+#[test]
+fn return_arity_must_match_function_signature() {
+    let ctx = parse_and_build(
+        r#"module @m {
+        func @f(%x: f32) -> (f32, f32) { return %x }
+    }"#,
+    );
+    let errors = lift_core::verifier::verify(&ctx).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| matches!(e, lift_core::verifier::VerifyError::InvalidOperation(_))));
+}
+
+#[test]
+fn semantic_verifier_checks_tensor_matmul_shapes() {
+    let mut registry = lift_core::DialectRegistry::new();
+    lift_core::dialect::register_builtin_dialects(&mut registry);
+    lift_tensor::dialect::register_tensor_dialect(&mut registry);
+    for (right_shape, result_shape, valid) in [
+        ("3x4", "2x4", true),
+        ("5x4", "2x4", false),
+        ("3x4", "2x5", false),
+    ] {
+        let source = format!(
+            r#"#dialect tensor
+module @m {{
+    func @f(%a: tensor<2x3xf32>, %b: tensor<{right_shape}xf32>) -> tensor<{result_shape}xf32> {{
+        %y = "tensor.matmul"(%a, %b) : (tensor<2x3xf32>, tensor<{right_shape}xf32>) -> tensor<{result_shape}xf32>
+        return %y
+    }}
+}}"#
+        );
+        let ctx = parse_and_build(&source);
+        assert_eq!(
+            lift_core::verifier::verify_with_dialects(&ctx, &registry).is_ok(),
+            valid,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn verifier_rejects_values_from_a_different_function() {
+    let mut ctx = parse_and_build(
+        r#"module @m {
+            func @first(%x: f32) -> f32 { return %x }
+            func @second(%y: f32) -> f32 { return %y }
+        }"#,
+    );
+    assert!(lift_core::verifier::verify(&ctx).is_ok());
+    let first = ctx.modules[0].functions[0].body.unwrap();
+    let second = ctx.modules[0].functions[1].body.unwrap();
+    let first_block = ctx.regions[first].blocks[0];
+    let second_block = ctx.regions[second].blocks[0];
+    let foreign_value = ctx.blocks[first_block].args[0];
+    let return_op = ctx.blocks[second_block].ops[0];
+    ctx.ops[return_op].inputs[0] = foreign_value;
+
+    let errors = lift_core::verifier::verify(&ctx).unwrap_err();
+    assert!(errors.iter().any(|error| matches!(error,
+        lift_core::verifier::VerifyError::InvalidOperation(message) if message.contains("different function")
+    )));
+}
+
+#[test]
+fn verifier_allows_captures_in_nested_regions_of_the_same_function() {
+    let mut ctx = parse_and_build(
+        r#"module @m {
+        func @f(%x: f32) -> f32 { return %x }
+    }"#,
+    );
+    let body = ctx.modules[0].functions[0].body.unwrap();
+    let parent = ctx.regions[body].blocks[0];
+    let arg = ctx.blocks[parent].args[0];
+    let ty = ctx.values[arg].ty;
+    let (container, _) = ctx.create_op(
+        "core.constant",
+        "core",
+        vec![],
+        vec![],
+        Default::default(),
+        lift_core::location::Location::unknown(),
+    );
+    ctx.insert_op_before(ctx.blocks[parent].ops[0], container);
+    let region = ctx.create_region();
+    let nested = ctx.create_block();
+    ctx.add_block_to_region(region, nested);
+    ctx.attach_region_to_op(container, region);
+    let (inner, _) = ctx.create_op(
+        "tensor.relu",
+        "tensor",
+        vec![arg],
+        vec![ty],
+        Default::default(),
+        lift_core::location::Location::unknown(),
+    );
+    ctx.add_op_to_block(nested, inner);
+    assert!(lift_core::verifier::verify(&ctx).is_ok());
+}
+
+#[test]
+fn simulates_the_bell_example_from_lift_ir() {
+    let ctx = parse_and_build(include_str!("../../../examples/quantum_bell.lif"));
+    let state = lift_quantum::simulate_function(&ctx, 0, 0).unwrap();
+    for (actual, expected) in state.probabilities().iter().zip([0.5, 0.0, 0.0, 0.5]) {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn quantum_optimisation_preserves_state_vector() {
+    use lift_core::pass::{AnalysisCache, Pass};
+    let mut ctx = parse_and_build(
+        r#"#dialect quantum
+module @m {
+    func @f(%q0: qubit, %q1: qubit) -> (qubit, qubit) {
+        %q2 = "quantum.h"(%q0) : (qubit) -> qubit
+        %q3 = "quantum.h"(%q2) : (qubit) -> qubit
+        %q4 = "quantum.x"(%q3) : (qubit) -> qubit
+        %q5, %q6 = "quantum.cx"(%q4, %q1) : (qubit, qubit) -> (qubit, qubit)
+        return %q5, %q6
+    }
+}"#,
+    );
+    let before = lift_quantum::simulate_function(&ctx, 0, 0).unwrap();
+    assert!(lift_opt::GateCancellation
+        .run(&mut ctx, &mut AnalysisCache::new())
+        .changed());
+    let after = lift_quantum::simulate_function(&ctx, 0, 0).unwrap();
+    for (a, b) in before.amplitudes().iter().zip(after.amplitudes()) {
+        assert!((a.re - b.re).abs() < 1e-12 && (a.im - b.im).abs() < 1e-12);
+    }
 }

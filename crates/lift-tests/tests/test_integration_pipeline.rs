@@ -76,6 +76,7 @@ module @mlp {
     assert_eq!(fusion_result.1, lift_core::PassResult::Changed);
 
     // 5. Export LLVM
+    // Fused matmul/bias operations lower to explicit primitive SSA operations.
     let llvm = lift_export::LlvmExporter::new().export(&ctx).unwrap();
     assert!(llvm.contains("@forward"));
 

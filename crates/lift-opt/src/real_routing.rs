@@ -1,19 +1,18 @@
+use lift_core::attributes::{Attribute, Attributes};
 use lift_core::context::Context;
 use lift_core::location::Location;
+use lift_core::operations::OpKey;
 use lift_core::pass::{AnalysisCache, Pass, PassResult};
+use lift_core::values::ValueKey;
+use lift_quantum::gates::QuantumGate;
 use lift_quantum::topology::DeviceTopology;
 use std::collections::HashMap;
 
-/// Real layout routing pass.
-///
-/// Unlike the legacy `LayoutMapping` pass (which only annotates gates with
-/// `needs_swap = true`), this pass performs actual routing: for every two-qubit
-/// gate whose qubits are not adjacent in the target device topology, it inserts
-/// physical SWAP gates along a BFS shortest path so that the logical qubits
-/// become adjacent before the gate executes.
-///
-/// A running `logical -> physical` mapping is maintained as SWAPs modify the
-/// placement of logical qubits.
+/// Route two-qubit gates through explicitly declared physical wires.
+/// SWAPs are reversed after each routed gate, preserving the function's
+/// original logical placement and output ordering. This conservative route
+/// costs more gates than dynamic placement, but needs no hidden ancillas or
+/// unexpressed final-placement contract.
 #[derive(Debug)]
 pub struct RealRouting {
     topology: DeviceTopology,
@@ -23,13 +22,195 @@ impl RealRouting {
     pub fn new(topology: DeviceTopology) -> Self {
         Self { topology }
     }
+
+    fn route(&self, ctx: &mut Context) -> Result<usize, String> {
+        let mut inserted = 0;
+        let blocks: Vec<_> = ctx.blocks.keys().collect();
+        for block_key in blocks {
+            let original = ctx.blocks[block_key].ops.clone();
+            let mut current: Vec<ValueKey> = ctx.blocks[block_key]
+                .args
+                .iter()
+                .copied()
+                .filter(|key| ctx.value_type(*key).is_some_and(|ty| ctx.is_qubit_type(ty)))
+                .collect();
+            if current.len() > self.topology.num_qubits {
+                return Err("function needs more qubits than the target topology provides".into());
+            }
+            let mut origins: HashMap<ValueKey, usize> = current
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(i, v)| (v, i))
+                .collect();
+            let mut aliases = HashMap::new();
+            let mut rewritten = Vec::new();
+            for key in original {
+                let mut inputs = ctx.ops[key].inputs.clone();
+                for value in &mut inputs {
+                    *value = resolve_alias(*value, &aliases);
+                }
+                ctx.ops[key].inputs = inputs.clone();
+                let name = ctx.op_name(key).to_string();
+                let gate = QuantumGate::from_name(&name);
+                let quantum_inputs: Vec<_> = inputs
+                    .iter()
+                    .filter_map(|v| origins.get(v).copied())
+                    .collect();
+                let mut route_edges = Vec::new();
+                if gate.as_ref().is_some_and(|g| g.num_qubits() == 2) {
+                    if inputs.len() != 2
+                        || quantum_inputs.len() != 2
+                        || ctx.ops[key].results.len() != 2
+                    {
+                        return Err(format!("{name} has unsupported routing operands/results"));
+                    }
+                    let (a, b) = (quantum_inputs[0], quantum_inputs[1]);
+                    if a == b {
+                        return Err("two-qubit gate aliases the same physical wire".into());
+                    }
+                    for (attr, wire) in [("qubit0", a), ("qubit1", b)] {
+                        if ctx.ops[key]
+                            .attrs
+                            .get_integer(attr)
+                            .is_some_and(|v| v < 0 || v as usize != wire)
+                        {
+                            return Err(format!("{name}: {attr} disagrees with SSA wire {wire}"));
+                        }
+                    }
+                    if !self.topology.are_connected(a, b) {
+                        let path = self
+                            .topology
+                            .shortest_path(a, b)
+                            .ok_or("no route in target topology")?;
+                        // Stop before the target: the control only needs to be
+                        // adjacent, not swapped into the target's position.
+                        route_edges = path[..path.len() - 1]
+                            .windows(2)
+                            .map(|w| (w[0], w[1]))
+                            .collect();
+                        for &(from, to) in &route_edges {
+                            emit_swap(
+                                ctx,
+                                block_key,
+                                from,
+                                to,
+                                &mut current,
+                                &mut origins,
+                                &mut aliases,
+                                &mut rewritten,
+                            )?;
+                            inserted += 1;
+                        }
+                        let moved = path[path.len() - 2];
+                        ctx.ops[key].inputs = vec![current[moved], current[b]];
+                        ctx.ops[key]
+                            .attrs
+                            .set("qubit0", Attribute::Integer(moved as i64));
+                        ctx.ops[key]
+                            .attrs
+                            .set("qubit1", Attribute::Integer(b as i64));
+                    }
+                }
+                rewritten.push(key);
+                let results = ctx.ops[key].results.clone();
+                let gate_inputs = ctx.ops[key].inputs.clone();
+                for (index, &result) in results.iter().enumerate() {
+                    if ctx
+                        .value_type(result)
+                        .is_some_and(|ty| ctx.is_qubit_type(ty))
+                    {
+                        let wire = gate_inputs
+                            .get(index)
+                            .and_then(|input| origins.get(input))
+                            .copied()
+                            .ok_or_else(|| format!("cannot determine output wire for {name}"))?;
+                        origins.insert(result, wire);
+                        current[wire] = result;
+                    }
+                }
+                if !route_edges.is_empty() {
+                    for &(from, to) in route_edges.iter().rev() {
+                        emit_swap(
+                            ctx,
+                            block_key,
+                            from,
+                            to,
+                            &mut current,
+                            &mut origins,
+                            &mut aliases,
+                            &mut rewritten,
+                        )?;
+                        inserted += 1;
+                    }
+                    // Original results denote the original logical operands,
+                    // not the temporary physical placement at the routed gate.
+                    for (&result, &wire) in results.iter().zip(&quantum_inputs) {
+                        if result != current[wire] {
+                            aliases.insert(result, current[wire]);
+                        }
+                    }
+                }
+            }
+            ctx.blocks[block_key].ops = rewritten;
+        }
+        Ok(inserted)
+    }
+}
+
+fn resolve_alias(mut value: ValueKey, aliases: &HashMap<ValueKey, ValueKey>) -> ValueKey {
+    while let Some(&next) = aliases.get(&value) {
+        value = next;
+    }
+    value
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_swap(
+    ctx: &mut Context,
+    block: lift_core::blocks::BlockKey,
+    a: usize,
+    b: usize,
+    current: &mut [ValueKey],
+    origins: &mut HashMap<ValueKey, usize>,
+    aliases: &mut HashMap<ValueKey, ValueKey>,
+    rewritten: &mut Vec<OpKey>,
+) -> Result<(), String> {
+    let inputs = vec![
+        *current
+            .get(a)
+            .ok_or("routing needs an undeclared intermediate qubit")?,
+        *current
+            .get(b)
+            .ok_or("routing needs an undeclared intermediate qubit")?,
+    ];
+    let types = inputs.iter().map(|key| ctx.values[*key].ty).collect();
+    let mut attrs = Attributes::new();
+    attrs.set("qubit0", Attribute::Integer(a as i64));
+    attrs.set("qubit1", Attribute::Integer(b as i64));
+    let (key, results) = ctx.create_op(
+        "quantum.swap",
+        "quantum",
+        inputs.clone(),
+        types,
+        attrs,
+        Location::unknown(),
+    );
+    ctx.ops[key].parent_block = Some(block);
+    rewritten.push(key);
+    for (index, wire) in [a, b].into_iter().enumerate() {
+        // SSA results identify physical wires; future logical uses of the
+        // input state follow the opposite SWAP output.
+        aliases.insert(inputs[index], results[1 - index]);
+        origins.insert(results[index], wire);
+        current[wire] = results[index];
+    }
+    Ok(())
 }
 
 impl Default for RealRouting {
     fn default() -> Self {
-        Self {
-            topology: DeviceTopology::linear(8),
-        }
+        Self::new(DeviceTopology::linear(8))
     }
 }
 
@@ -37,205 +218,24 @@ impl Pass for RealRouting {
     fn name(&self) -> &str {
         "real-routing"
     }
-
     fn run(&self, ctx: &mut Context, _cache: &mut AnalysisCache) -> PassResult {
-        let mut swaps_inserted = 0usize;
-
-        // logical -> physical placement (initial: identity).
-        let mut placement: HashMap<usize, usize> = HashMap::new();
-        let mut reverse: HashMap<usize, usize> = HashMap::new(); // physical -> logical
-
-        // The collect is required, not needless: the loop body mutates `ctx`
-        // (inserting SWAP ops and values), which would conflict with an
-        // active borrow from an uncollected `ctx.blocks.keys()` iterator.
-        #[allow(clippy::needless_collect)]
-        let block_keys: Vec<_> = ctx.blocks.keys().collect();
-        for block_key in block_keys {
-            // We rebuild the block op list as we insert SWAPs, so process in
-            // chunks: handle one gate at a time and refresh the snapshot.
-            // The `loop + index` form is required because the op list grows
-            // while we iterate (we insert SWAPs).
-            let mut index = 0usize;
-            #[allow(clippy::while_let_loop)]
-            loop {
-                let current_list = match ctx.blocks.get(block_key) {
-                    Some(b) => b.ops.clone(),
-                    None => break,
-                };
-                if index >= current_list.len() {
-                    break;
-                }
-                let op_key = current_list[index];
-
-                let (is_2q, q0_logical, q1_logical, has_qubit_attrs) = {
-                    let op = match ctx.ops.get(op_key) {
-                        Some(op) => op,
-                        None => {
-                            index += 1;
-                            continue;
-                        }
-                    };
-                    let name = ctx.strings.resolve(op.name);
-                    if !name.starts_with("quantum.") || op.inputs.len() < 2 {
-                        index += 1;
-                        continue;
-                    }
-                    let q0 = op.attrs.get_integer("qubit0");
-                    let q1 = op.attrs.get_integer("qubit1");
-                    match (q0, q1) {
-                        (Some(a), Some(b)) => (true, a as usize, b as usize, true),
-                        _ => (true, 0, 0, false),
-                    }
-                };
-
-                if !is_2q || !has_qubit_attrs {
-                    index += 1;
-                    continue;
-                }
-
-                // Ensure both logical qubits are in the placement. Initial
-                // placement is the identity mapping (logical i -> physical i)
-                // when the topology allows it.
-                if let std::collections::hash_map::Entry::Vacant(e) = placement.entry(q0_logical) {
-                    let phys = if q0_logical < self.topology.num_qubits
-                        && !reverse.contains_key(&q0_logical)
-                    {
-                        q0_logical
-                    } else {
-                        (0..self.topology.num_qubits)
-                            .find(|p| !reverse.contains_key(p))
-                            .unwrap_or(q0_logical.min(self.topology.num_qubits.saturating_sub(1)))
-                    };
-                    e.insert(phys);
-                    reverse.insert(phys, q0_logical);
-                }
-                if let std::collections::hash_map::Entry::Vacant(e) = placement.entry(q1_logical) {
-                    let phys = if q1_logical < self.topology.num_qubits
-                        && !reverse.contains_key(&q1_logical)
-                    {
-                        q1_logical
-                    } else {
-                        (0..self.topology.num_qubits)
-                            .find(|p| !reverse.contains_key(p))
-                            .unwrap_or(q1_logical.min(self.topology.num_qubits.saturating_sub(1)))
-                    };
-                    e.insert(phys);
-                    reverse.insert(phys, q1_logical);
-                }
-
-                let phys0 = placement[&q0_logical];
-                let phys1 = placement[&q1_logical];
-
-                if self.topology.are_connected(phys0, phys1) {
-                    index += 1;
-                    continue;
-                }
-
-                // Route: BFS path from phys0 to phys1; insert SWAPs along the
-                // path so the qubit at phys0 travels towards phys1.
-                let Some(path) = self.topology.shortest_path(phys0, phys1) else {
-                    index += 1;
-                    continue;
-                };
-
-                // path = [phys0, a, b, ..., phys1]. We swap phys0 towards the
-                // first step, updating placement each time.
-                let mut current_phys = phys0;
-                for &next in &path[1..] {
-                    // The inputs to the original gate (snapshot so we can mutate
-                    // ctx below).
-                    let op_inputs = match ctx.ops.get(op_key) {
-                        Some(o) => o.inputs.clone(),
-                        None => break,
-                    };
-                    if op_inputs.len() < 2 {
-                        break;
-                    }
-
-                    // The other logical qubit currently living at physical `next`.
-                    let other_logical = reverse.get(&next).copied();
-
-                    let qubit_ty = ctx.make_qubit_type();
-
-                    let swap_inputs = if current_phys == phys0 {
-                        // We are moving q0_logical: swap its value with whatever
-                        // is at `next` (or a fresh ancilla).
-                        let routed_val = op_inputs[0];
-                        let target_val = match other_logical {
-                            Some(l) if l == q1_logical => op_inputs[1],
-                            _ => {
-                                // An empty physical qubit: introduce an ancilla
-                                // qubit value (block arg would be cleaner, but a
-                                // fresh value keeps the gate well-formed).
-                                ctx.create_value(
-                                    qubit_ty,
-                                    None,
-                                    lift_core::values::DefSite::BlockArg {
-                                        block: block_key,
-                                        arg_index: 0,
-                                    },
-                                )
-                            }
-                        };
-                        vec![routed_val, target_val]
-                    } else {
-                        vec![op_inputs[0], op_inputs[1]]
-                    };
-
-                    let (swap_op, swap_results) = ctx.create_op(
-                        "quantum.swap",
-                        "quantum",
-                        swap_inputs,
-                        vec![qubit_ty, qubit_ty],
-                        lift_core::attributes::Attributes::new(),
-                        Location::unknown(),
-                    );
-                    ctx.insert_op_before(op_key, swap_op);
-
-                    // Update the gate's inputs: for the moved qubit, use the
-                    // first SWAP result.
-                    if let Some(op) = ctx.ops.get_mut(op_key) {
-                        if current_phys == phys0 {
-                            op.inputs[0] = swap_results[0];
-                        } else {
-                            op.inputs[1] = swap_results[1];
-                        }
-                    }
-
-                    // Update placement: the logical qubit at `next` (if any)
-                    // moves to current_phys, and q0_logical moves to next.
-                    let swapped_logical = reverse.get(&next).copied();
-                    if let Some(l) = swapped_logical {
-                        placement.insert(l, current_phys);
-                        reverse.insert(current_phys, l);
-                    }
-                    placement.insert(q0_logical, next);
-                    reverse.insert(next, q0_logical);
-                    reverse.remove(&current_phys);
-
-                    current_phys = next;
-                    swaps_inserted += 1;
-                }
-
-                // After routing, the gate is well-placed; continue after it.
-                index += 1;
+        let before = ctx.clone();
+        let result = self.route(ctx).and_then(|count| {
+            lift_core::verifier::verify(ctx)
+                .map_err(|errors| format!("invalid routed IR: {errors:?}"))?;
+            Ok(count)
+        });
+        match result {
+            Ok(0) => PassResult::Unchanged,
+            Ok(_) => PassResult::Changed,
+            Err(error) => {
+                *ctx = before;
+                PassResult::Error(error)
             }
         }
-
-        if swaps_inserted > 0 {
-            tracing::info!(
-                pass = "real-routing",
-                swaps_inserted = swaps_inserted,
-                "Physical SWAPs inserted for layout routing"
-            );
-            PassResult::Changed
-        } else {
-            PassResult::Unchanged
-        }
     }
-
     fn invalidates(&self) -> Vec<&str> {
-        vec!["quantum_analysis"]
+        vec!["analysis", "quantum_analysis"]
     }
 }
 
@@ -250,12 +250,14 @@ mod tests {
         let qubit = ctx.make_qubit_type();
         let block = ctx.create_block();
         let q0 = ctx.create_block_arg(block, qubit);
+        let _q1 = ctx.create_block_arg(block, qubit);
+        let _q2 = ctx.create_block_arg(block, qubit);
         let q1 = ctx.create_block_arg(block, qubit);
         (ctx, block, vec![q0, q1])
     }
 
     /// CX between logical 0 and 3 on a 4-qubit linear topology (0-1-2-3).
-    /// Distance 3 -> needs 2 SWAPs to bring 0 next to 3.
+    /// Distance 3 -> two forward SWAPs and two to restore output placement.
     #[test]
     fn test_inserts_swaps_for_distant_gate() {
         let (mut ctx, block, qubits) = build_ctx();
@@ -283,17 +285,17 @@ mod tests {
             .values()
             .filter(|op| ctx.strings.resolve(op.name) == "quantum.swap")
             .count();
-        assert!(swap_count >= 2, "expected >=2 SWAPs, got {}", swap_count);
+        assert_eq!(swap_count, 4);
     }
 
-    /// CX between adjacent qubits 0-1 -> no SWAPs.
+    /// All-to-all connectivity requires no SWAPs.
     #[test]
-    fn test_no_swaps_for_adjacent_gate() {
+    fn test_no_swaps_for_connected_gate() {
         let (mut ctx, block, qubits) = build_ctx();
         let qty = ctx.make_qubit_type();
         let mut attrs = Attributes::new();
         attrs.set("qubit0", Attribute::Integer(0));
-        attrs.set("qubit1", Attribute::Integer(1));
+        attrs.set("qubit1", Attribute::Integer(3));
         let (cx, _) = ctx.create_op(
             "quantum.cx",
             "quantum",
@@ -304,7 +306,7 @@ mod tests {
         );
         ctx.add_op_to_block(block, cx);
 
-        let topology = DeviceTopology::linear(4);
+        let topology = DeviceTopology::all_to_all(4);
         let pass = RealRouting::new(topology);
         let result = pass.run(&mut ctx, &mut AnalysisCache::new());
         assert_eq!(result, PassResult::Unchanged);

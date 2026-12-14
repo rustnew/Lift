@@ -9,6 +9,7 @@ pub mod gates;
 pub mod kraus;
 pub mod noise;
 pub mod qec;
+pub mod statevector;
 pub mod topology;
 pub mod types;
 
@@ -17,5 +18,6 @@ pub use gates::*;
 pub use kraus::*;
 pub use noise::*;
 pub use qec::*;
+pub use statevector::*;
 pub use topology::*;
 pub use types::*;

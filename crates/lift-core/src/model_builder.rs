@@ -224,11 +224,12 @@ impl ModelBuilder {
 
     /// Build the model and return the `.lif` source text (parseable format).
     pub fn build_lif(&self) -> String {
+        let ctx = self.build_context();
         let mut out = format!("#dialect {}\n\n", self.dialect_directive);
         out.push_str(&format!("module @{} {{\n\n", self.module_name));
 
         for fb in &self.functions {
-            out.push_str(&self.emit_function_source(fb));
+            out.push_str(&self.emit_function_source(fb, &ctx));
             out.push('\n');
         }
 
@@ -242,7 +243,7 @@ impl ModelBuilder {
         std::fs::write(path, lif)
     }
 
-    fn emit_function_source(&self, fb: &FunctionBuilder) -> String {
+    fn emit_function_source(&self, fb: &FunctionBuilder, ctx: &Context) -> String {
         let mut out = String::new();
 
         // func @name(%p0: type, %p1: type) -> ret_type {
@@ -293,10 +294,24 @@ impl ModelBuilder {
                 .join(", ");
 
             let result_type = format_model_type(&op_def.result_type);
+            let attrs = if op_def.attrs.is_empty() {
+                String::new()
+            } else {
+                let printer = crate::printer::Printer::new(ctx);
+                format!(
+                    " {{{}}}",
+                    op_def
+                        .attrs
+                        .iter()
+                        .map(|(key, value)| format!("{key} = {}", printer.format_attr(value)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
 
             out.push_str(&format!(
-                "        %{} = \"{}\"({}) : ({}) -> {}\n",
-                op_def.result_name, op_def.op_name, inputs, input_types, result_type
+                "        %{} = \"{}\"({}){} : ({}) -> {}\n",
+                op_def.result_name, op_def.op_name, inputs, attrs, input_types, result_type
             ));
         }
 
@@ -611,17 +626,18 @@ mod tests {
 
     #[test]
     fn test_write_lif() {
-        let path = "/tmp/lift_builder_test.lif";
+        let path = std::env::temp_dir().join(format!("lift-builder-{}.lif", std::process::id()));
         ModelBuilder::new("write_test")
             .function("f")
             .param("x", tensor(&[8], DataType::FP32))
             .op("tensor.relu", &["x"], "y", tensor(&[8], DataType::FP32))
             .returns("y")
             .done()
-            .write_lif(path)
+            .write_lif(&path.to_string_lossy())
             .unwrap();
 
-        let content = std::fs::read_to_string(path).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
         assert!(content.contains("#dialect tensor"));
         assert!(content.contains("tensor.relu"));
     }

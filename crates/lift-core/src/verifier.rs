@@ -70,9 +70,12 @@ impl<'a> Verifier<'a> {
     }
 
     pub fn verify_all(&mut self) -> Result<(), Vec<VerifyError>> {
+        self.verify_handles()?;
         self.verify_ssa();
         self.verify_dominance();
+        self.verify_function_scope();
         self.verify_well_formedness();
+        self.verify_function_returns();
         self.verify_linearity();
 
         if self.errors.is_empty() {
@@ -87,9 +90,12 @@ impl<'a> Verifier<'a> {
         &mut self,
         registry: &DialectRegistry,
     ) -> Result<(), Vec<VerifyError>> {
+        self.verify_handles()?;
         self.verify_ssa();
         self.verify_dominance();
+        self.verify_function_scope();
         self.verify_well_formedness();
+        self.verify_function_returns();
         self.verify_linearity();
         self.verify_semantics(registry);
 
@@ -120,6 +126,13 @@ impl<'a> Verifier<'a> {
                 self.errors.push(VerifyError::SemanticError {
                     op: op_key,
                     message: msg,
+                });
+                continue;
+            }
+            if let Err(message) = dialect.verify_op_types(self.ctx, op) {
+                self.errors.push(VerifyError::SemanticError {
+                    op: op_key,
+                    message,
                 });
             }
         }
@@ -160,6 +173,118 @@ impl<'a> Verifier<'a> {
         self.defined = all_defined;
     }
 
+    // Validate public integer handles before any infallible interner access.
+    fn verify_handles(&self) -> Result<(), Vec<VerifyError>> {
+        use crate::{attributes::Attribute, types::CoreType};
+        let string = |id| self.ctx.strings.try_resolve(id).is_some();
+        let ty = |id| self.ctx.types.try_resolve(id).is_some();
+        let mut valid = self.ctx.values.values().all(|v| ty(v.ty));
+        for i in 0..self.ctx.types.len() {
+            let kind =
+                self.ctx
+                    .types
+                    .resolve(crate::types::TypeId(crate::interning::TypeInternId(
+                        i as u32,
+                    )));
+            let preceding = |id: crate::types::TypeId| (id.0 .0 as usize) < i;
+            valid &= match kind {
+                CoreType::Tuple(ids) => ids.iter().all(|id| preceding(*id)),
+                CoreType::Function { params, returns } => {
+                    params.iter().chain(returns).all(|id| preceding(*id))
+                }
+                CoreType::Opaque { dialect, name, .. } => string(*dialect) && string(*name),
+                _ => true,
+            };
+        }
+        let mut attrs = Vec::new();
+        for op in self.ctx.ops.values() {
+            valid &= string(op.name) && string(op.dialect);
+            attrs.extend(op.attrs.iter().map(|(_, v)| (v, 0usize)));
+        }
+        for module in &self.ctx.modules {
+            valid &= string(module.name);
+            for f in &module.functions {
+                valid &= string(f.name) && f.params.iter().chain(&f.returns).all(|id| ty(*id));
+            }
+        }
+        while let Some((attr, depth)) = attrs.pop() {
+            if depth >= 64 {
+                valid = false;
+                break;
+            }
+            match attr {
+                Attribute::String(id) => valid &= string(*id),
+                Attribute::Type(id) => valid &= ty(*id),
+                Attribute::Float(value) => valid &= value.is_finite(),
+                Attribute::Array(a) => attrs.extend(a.iter().map(|a| (a, depth + 1))),
+                Attribute::Dict(a) => attrs.extend(a.values().map(|a| (a, depth + 1))),
+                _ => {}
+            }
+        }
+        if valid {
+            Ok(())
+        } else {
+            Err(vec![VerifyError::InvalidOperation(
+                "invalid/cyclic interned handle or excessive attribute nesting".into(),
+            )])
+        }
+    }
+
+    /// Reject references between functions while permitting captures within
+    /// nested regions. This does not replace cross-block dominance checking.
+    fn verify_function_scope(&mut self) {
+        use std::collections::HashMap;
+
+        let mut value_owners = HashMap::new();
+        let mut op_owners = HashMap::new();
+        let functions = self.ctx.modules.iter().flat_map(|m| m.functions.iter());
+        for (function_id, function) in functions.enumerate() {
+            let mut regions: Vec<_> = function.body.into_iter().collect();
+            let mut visited = HashSet::new();
+            while let Some(region_key) = regions.pop() {
+                if !visited.insert(region_key) {
+                    continue;
+                }
+                let Some(region) = self.ctx.regions.get(region_key) else {
+                    continue;
+                };
+                for block in region
+                    .blocks
+                    .iter()
+                    .filter_map(|key| self.ctx.blocks.get(*key))
+                {
+                    for &arg in &block.args {
+                        value_owners.insert(arg, function_id);
+                    }
+                    for &op_key in &block.ops {
+                        let Some(op) = self.ctx.ops.get(op_key) else {
+                            continue;
+                        };
+                        op_owners.insert(op_key, function_id);
+                        for &result in &op.results {
+                            value_owners.insert(result, function_id);
+                        }
+                        regions.extend(op.regions.iter().copied());
+                    }
+                }
+            }
+        }
+        for (op_key, function_id) in op_owners {
+            let op = &self.ctx.ops[op_key];
+            for &input in &op.inputs {
+                if value_owners
+                    .get(&input)
+                    .is_some_and(|owner| *owner != function_id)
+                {
+                    self.errors.push(VerifyError::InvalidOperation(format!(
+                        "operation {:?} uses value {:?} from a different function",
+                        op_key, input
+                    )));
+                }
+            }
+        }
+    }
+
     /// Checks that every op's inputs are defined before that op runs, within
     /// its own block's program order (block args count as defined from the
     /// start). `verify_ssa` only checks that a used value is defined
@@ -168,11 +293,8 @@ impl<'a> Verifier<'a> {
     ///
     /// Only values this same block itself defines (its own args, or results
     /// of its own ops) are checked for ordering here: a value owned by a
-    /// different block is left to `verify_ssa`'s existence check. Every
-    /// function body today is a single block (no branches yet), so that
-    /// scope limit does not miss anything reachable in practice, and it
-    /// avoids false positives if a future multi-block construct legitimately
-    /// threads a value in from an enclosing scope.
+    /// different block is not checked for dominance here. Function scope is
+    /// checked separately; complete cross-block dominance remains unsupported.
     fn verify_dominance(&mut self) {
         use std::collections::HashMap;
 
@@ -201,6 +323,13 @@ impl<'a> Verifier<'a> {
                         self.errors
                             .push(VerifyError::DominanceViolation(input, block_key));
                     }
+                    if let Some(&owner) = owner_block.get(&input) {
+                        if owner != block_key && !self.lexically_dominates(owner, input, block_key)
+                        {
+                            self.errors
+                                .push(VerifyError::DominanceViolation(input, block_key));
+                        }
+                    }
                 }
                 for &result in &op.results {
                     visible.insert(result);
@@ -210,6 +339,14 @@ impl<'a> Verifier<'a> {
     }
 
     fn verify_well_formedness(&mut self) {
+        // Index membership once: scanning a block for every operation makes
+        // verification quadratic on large, single-block model graphs.
+        let membership: HashSet<_> = self
+            .ctx
+            .blocks
+            .iter()
+            .flat_map(|(block, data)| data.ops.iter().copied().map(move |op| (block, op)))
+            .collect();
         // Verify all operation inputs reference valid values
         for (op_key, op) in &self.ctx.ops {
             for &input in &op.inputs {
@@ -220,12 +357,24 @@ impl<'a> Verifier<'a> {
                     )));
                 }
             }
-            for &result in &op.results {
+            for (index, &result) in op.results.iter().enumerate() {
                 if !self.ctx.values.contains_key(result) {
                     self.errors.push(VerifyError::DanglingReference(format!(
                         "Operation {:?} references non-existent result {:?}",
                         op_key, result
                     )));
+                } else if !matches!(self.ctx.values[result].def,
+                    crate::values::DefSite::OpResult { op, result_index }
+                    if op == op_key && result_index as usize == index)
+                {
+                    self.errors.push(VerifyError::DanglingReference(format!(
+                        "result {result:?} does not point back to operation {op_key:?}"
+                    )));
+                }
+            }
+            if let Some(parent) = op.parent_block {
+                if !membership.contains(&(parent, op_key)) {
+                    self.errors.push(VerifyError::OrphanedOperation(op_key));
                 }
             }
             for &region in &op.regions {
@@ -240,12 +389,33 @@ impl<'a> Verifier<'a> {
 
         // Verify blocks reference valid operations
         for (block_key, block) in &self.ctx.blocks {
+            let mut attached = HashSet::new();
+            for &op in &block.ops {
+                if !attached.insert(op) {
+                    self.errors.push(VerifyError::InvalidOperation(format!(
+                        "operation {op:?} is listed twice in block {block_key:?}"
+                    )));
+                }
+            }
+            for (index, &arg) in block.args.iter().enumerate() {
+                if !self.ctx.values.get(arg).is_some_and(|value| {
+                    matches!(value.def,
+                    crate::values::DefSite::BlockArg { block, arg_index }
+                    if block == block_key && arg_index as usize == index)
+                }) {
+                    self.errors.push(VerifyError::DanglingReference(format!(
+                        "invalid argument {arg:?} in block {block_key:?}"
+                    )));
+                }
+            }
             for &op in &block.ops {
                 if !self.ctx.ops.contains_key(op) {
                     self.errors.push(VerifyError::DanglingReference(format!(
                         "Block {:?} references non-existent operation {:?}",
                         block_key, op
                     )));
+                } else if self.ctx.ops[op].parent_block != Some(block_key) {
+                    self.errors.push(VerifyError::OrphanedOperation(op));
                 }
             }
         }
@@ -258,6 +428,134 @@ impl<'a> Verifier<'a> {
                         "Region {:?} references non-existent block {:?}",
                         region_key, block
                     )));
+                }
+            }
+        }
+    }
+
+    fn lexically_dominates(&self, owner: BlockKey, value: ValueKey, mut block: BlockKey) -> bool {
+        let mut visited = HashSet::new();
+        while visited.insert(block) {
+            let Some(container) = self
+                .ctx
+                .blocks
+                .get(block)
+                .and_then(|b| b.parent_region)
+                .and_then(|r| self.ctx.regions.get(r))
+                .and_then(|r| r.parent_op)
+            else {
+                return false;
+            };
+            let Some(parent) = self.ctx.ops.get(container).and_then(|op| op.parent_block) else {
+                return false;
+            };
+            if parent == owner {
+                let ops = &self.ctx.blocks[owner].ops;
+                let Some(value) = self.ctx.values.get(value) else {
+                    return false;
+                };
+                return match value.def {
+                    crate::values::DefSite::BlockArg { .. } => true,
+                    crate::values::DefSite::OpResult { op, .. } => {
+                        match (
+                            ops.iter().position(|k| *k == op),
+                            ops.iter().position(|k| *k == container),
+                        ) {
+                            (Some(a), Some(b)) => a < b,
+                            _ => false,
+                        }
+                    }
+                };
+            }
+            block = parent;
+        }
+        false
+    }
+
+    /// Check return operands against the enclosing function's declared results.
+    fn verify_function_returns(&mut self) {
+        for module in &self.ctx.modules {
+            for function in &module.functions {
+                let Some(region) = function.body.and_then(|key| self.ctx.regions.get(key)) else {
+                    if !function.is_declaration {
+                        self.errors.push(VerifyError::InvalidOperation(
+                            "function definition has no valid body".into(),
+                        ));
+                    }
+                    continue;
+                };
+                let Some(entry) = region
+                    .blocks
+                    .first()
+                    .and_then(|key| self.ctx.blocks.get(*key))
+                else {
+                    self.errors.push(VerifyError::InvalidOperation(
+                        "function body has no entry block".into(),
+                    ));
+                    continue;
+                };
+                if entry.args.len() != function.params.len()
+                    || entry
+                        .args
+                        .iter()
+                        .zip(&function.params)
+                        .any(|(arg, ty)| self.ctx.value_type(*arg) != Some(*ty))
+                {
+                    self.errors.push(VerifyError::InvalidOperation(
+                        "function entry arguments do not match its signature".into(),
+                    ));
+                }
+                for block in region
+                    .blocks
+                    .iter()
+                    .filter_map(|key| self.ctx.blocks.get(*key))
+                {
+                    let is_terminator =
+                        |name: &str| matches!(name, "core.return" | "core.br" | "core.cond_br");
+                    if !block
+                        .ops
+                        .last()
+                        .and_then(|key| self.ctx.ops.get(*key))
+                        .is_some_and(|op| is_terminator(self.ctx.strings.resolve(op.name)))
+                    {
+                        self.errors.push(VerifyError::InvalidOperation(
+                            "function block has no terminator".into(),
+                        ));
+                    }
+                    for (index, &op_key) in block.ops.iter().enumerate() {
+                        let Some(op) = self.ctx.ops.get(op_key) else {
+                            continue;
+                        };
+                        if is_terminator(self.ctx.strings.resolve(op.name))
+                            && index + 1 != block.ops.len()
+                        {
+                            self.errors.push(VerifyError::InvalidOperation(
+                                "operation follows a terminator".into(),
+                            ));
+                        }
+                        if self.ctx.strings.resolve(op.name) != "core.return" {
+                            continue;
+                        }
+                        if op.inputs.len() != function.returns.len() {
+                            self.errors.push(VerifyError::InvalidOperation(format!(
+                                "return in function {} has {} operands, expected {}",
+                                self.ctx.strings.resolve(function.name),
+                                op.inputs.len(),
+                                function.returns.len()
+                            )));
+                        }
+                        for (&value, &expected) in op.inputs.iter().zip(&function.returns) {
+                            if let Some(actual) = self.ctx.values.get(value).map(|v| v.ty) {
+                                if actual != expected {
+                                    self.errors.push(VerifyError::TypeMismatch {
+                                        op: op_key,
+                                        expected: format!("{:?}", self.ctx.resolve_type(expected)),
+                                        actual: format!("{:?}", self.ctx.resolve_type(actual)),
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -294,6 +592,21 @@ impl<'a> Verifier<'a> {
         }
 
         self.consumed_qubits = consumed;
+        for value in all_qubits {
+            let owner = match self.ctx.values[value].def {
+                crate::values::DefSite::BlockArg { block, .. } => Some(block),
+                crate::values::DefSite::OpResult { op, .. } => {
+                    self.ctx.ops.get(op).and_then(|op| op.parent_block)
+                }
+            };
+            if owner
+                .and_then(|b| self.ctx.blocks.get(b))
+                .is_some_and(|b| b.parent_region.is_some())
+                && !self.consumed_qubits.contains(&value)
+            {
+                self.errors.push(VerifyError::QubitLeaked(value));
+            }
+        }
     }
 
     pub fn errors(&self) -> &[VerifyError] {

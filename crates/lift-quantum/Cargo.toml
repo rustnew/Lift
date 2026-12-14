@@ -14,3 +14,4 @@ categories = ["compilers", "science"]
 [dependencies]
 lift-core = { workspace = true }
 serde = { workspace = true }
+thiserror = { workspace = true }

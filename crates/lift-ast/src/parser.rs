@@ -233,6 +233,11 @@ impl Parser {
                 loop {
                     match self.peek_kind() {
                         TokenKind::Integer(n) => {
+                            if n < 0 {
+                                return Err(ParseError::General(
+                                    "tensor dimensions must be nonnegative".into(),
+                                ));
+                            }
                             self.advance();
                             shape.push(DimExpr::Constant(n as usize));
                         }
@@ -252,6 +257,14 @@ impl Parser {
                             self.advance();
                             shape.push(DimExpr::Dynamic);
                         }
+                        TokenKind::Index => {
+                            self.advance();
+                            self.expect_kind(&TokenKind::RAngle)?;
+                            return Ok(TypeExpr::Tensor(TensorTypeExpr {
+                                shape,
+                                dtype: "index".into(),
+                            }));
+                        }
                         _ => {
                             return Err(ParseError::General(format!(
                                 "Expected dimension or dtype in tensor type at line {}",
@@ -263,11 +276,9 @@ impl Parser {
                     if self.check_ident("x") {
                         self.advance();
                     } else if self.check_kind(&TokenKind::RAngle) {
-                        self.advance();
-                        return Ok(TypeExpr::Tensor(TensorTypeExpr {
-                            shape,
-                            dtype: "f32".into(),
-                        }));
+                        return Err(ParseError::General(
+                            "tensor requires an explicit element type".into(),
+                        ));
                     }
                 }
             }
@@ -538,6 +549,15 @@ impl Parser {
     }
 
     fn parse_attr_value(&mut self) -> Result<AttrValue, ParseError> {
+        self.parse_attr_at_depth(0)
+    }
+
+    fn parse_attr_at_depth(&mut self, depth: usize) -> Result<AttrValue, ParseError> {
+        if depth >= 64 {
+            return Err(ParseError::General(
+                "attribute nesting exceeds 64 levels".into(),
+            ));
+        }
         match self.peek_kind() {
             TokenKind::Integer(v) => {
                 self.advance();
@@ -566,7 +586,7 @@ impl Parser {
                     if !elems.is_empty() {
                         self.expect_kind(&TokenKind::Comma)?;
                     }
-                    elems.push(self.parse_attr_value()?);
+                    elems.push(self.parse_attr_at_depth(depth + 1)?);
                 }
                 self.expect_kind(&TokenKind::RBracket)?;
                 Ok(AttrValue::Array(elems))
@@ -751,6 +771,7 @@ fn is_dtype(s: &str) -> bool {
             | "i4"
             | "i2"
             | "u8"
+            | "ui8"
             | "i1"
             | "index"
     )

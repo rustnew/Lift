@@ -22,7 +22,7 @@ use lift_core::types::DataType;
 use lift_core::PassManager;
 use lift_sim::analysis::analyze_module;
 
-fn main() {
+fn main() -> Result<(), String> {
     println!("╔══════════════════════════════════════════════════════════════╗");
     println!("║  LIFT Code Generator — Models from Rust                     ║");
     println!("╚══════════════════════════════════════════════════════════════╝");
@@ -31,22 +31,22 @@ fn main() {
     // ── 1. Phi-3-mini ──
     println!("── Generating Phi-3-mini ──");
     let phi3 = build_phi3();
-    emit_and_validate("phi3_generated", phi3);
+    emit_and_validate("phi3_generated", phi3)?;
 
     // ── 2. MLP classifier ──
     println!("── Generating MLP Classifier ──");
     let mlp = build_mlp();
-    emit_and_validate("mlp_generated", mlp);
+    emit_and_validate("mlp_generated", mlp)?;
 
     // ── 3. ResNet block ──
     println!("── Generating ResNet Block ──");
     let resnet = build_resnet_block();
-    emit_and_validate("resnet_generated", resnet);
+    emit_and_validate("resnet_generated", resnet)?;
 
     // ── 4. Quantum VQE circuit ──
     println!("── Generating VQE Circuit ──");
     let vqe = build_vqe();
-    emit_and_validate("vqe_generated", vqe);
+    emit_and_validate("vqe_generated", vqe)?;
 
     // ── 5. Generate config ──
     println!("── Generating Optimization Config ──");
@@ -74,15 +74,16 @@ fn main() {
 
     println!();
     println!("╔══════════════════════════════════════════════════════════════╗");
-    println!("║  All models generated, verified, analysed, and exported!    ║");
+    println!("║  Models generated; supported backend exports written.      ║");
     println!("╚══════════════════════════════════════════════════════════════╝");
+    Ok(())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: emit, verify, analyse, optimise, export
 // ─────────────────────────────────────────────────────────────────────────────
 
-fn emit_and_validate(name: &str, builder: ModelBuilder) {
+fn emit_and_validate(name: &str, builder: ModelBuilder) -> Result<(), String> {
     // 1. Write parseable .lif source
     let lif_text = builder.build_lif();
     let lif_path = format!("examples/{}.lif", name);
@@ -102,10 +103,7 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) {
             );
         }
         Err(errors) => {
-            println!("  [VERIFY] FAILED — {} errors:", errors.len());
-            for e in &errors {
-                println!("    - {}", e);
-            }
+            return Err(format!("invalid generated IR: {errors:?}"));
         }
     }
 
@@ -132,6 +130,14 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) {
     pm.add_pass(Box::new(lift_opt::DeadCodeElimination));
     pm.add_pass(Box::new(lift_opt::TensorFusion));
     let results = pm.run_all(&mut opt_ctx);
+    if results.iter().any(|(_, r)| {
+        matches!(
+            r,
+            lift_core::PassResult::Error(_) | lift_core::PassResult::RolledBack
+        )
+    }) {
+        return Err(format!("optimization failed: {results:?}"));
+    }
     let changed: Vec<_> = results
         .iter()
         .filter(|(_, r)| matches!(r, lift_core::PassResult::Changed))
@@ -145,17 +151,31 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) {
 
     // 7. Export LLVM
     let llvm_exporter = lift_export::LlvmExporter::new();
-    let llvm_ir = llvm_exporter.export(&opt_ctx).unwrap();
-    let llvm_path = format!("examples/{}.ll", name);
-    std::fs::write(&llvm_path, &llvm_ir).unwrap();
-    println!("  [EXPORT] {} ({} bytes)", llvm_path, llvm_ir.len());
+    match llvm_exporter.export(&opt_ctx) {
+        Ok(llvm_ir) => {
+            let llvm_path = format!("examples/{}.ll", name);
+            std::fs::write(&llvm_path, &llvm_ir).map_err(|e| e.to_string())?;
+            println!("  [EXPORT] {} ({} bytes)", llvm_path, llvm_ir.len());
+        }
+        Err(lift_export::llvm::LlvmExportError::UnsupportedOp(reason)) => {
+            println!("  [UNSUPPORTED LLVM] {reason}")
+        }
+        Err(error) => return Err(error.to_string()),
+    }
 
     // 8. Export ONNX
     let onnx_exporter = lift_export::OnnxExporter::new();
-    let onnx_ir = onnx_exporter.export(&opt_ctx).unwrap();
-    let onnx_path = format!("examples/{}.onnx", name);
-    std::fs::write(&onnx_path, &onnx_ir).unwrap();
-    println!("  [EXPORT] {} ({} bytes)", onnx_path, onnx_ir.len());
+    match onnx_exporter.export_binary(&opt_ctx) {
+        Ok(onnx_ir) => {
+            let onnx_path = format!("examples/{}.onnx", name);
+            std::fs::write(&onnx_path, &onnx_ir).map_err(|e| e.to_string())?;
+            println!("  [EXPORT] {} ({} bytes)", onnx_path, onnx_ir.len());
+        }
+        Err(lift_export::OnnxExportError::UnsupportedOp(reason)) => {
+            println!("  [UNSUPPORTED ONNX] {reason}")
+        }
+        Err(error) => return Err(error.to_string()),
+    }
 
     // 9. Export OpenQASM (if quantum)
     if has_quantum {
@@ -167,6 +187,7 @@ fn emit_and_validate(name: &str, builder: ModelBuilder) {
     }
 
     println!();
+    Ok(())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -329,11 +350,12 @@ fn build_resnet_block() -> ModelBuilder {
         .param("bn1_b", tensor_1d(64, f))
         .param("bn2_w", tensor_1d(64, f))
         .param("bn2_b", tensor_1d(64, f))
-        .op(
+        .op_with_attrs(
             "tensor.conv2d",
             &["x", "w1"],
             "c1",
             tensor_4d(1, 64, 56, 56, f),
+            vec![("padding", lift_core::attributes::Attribute::Integer(1))],
         )
         .op(
             "tensor.batchnorm",
@@ -342,11 +364,12 @@ fn build_resnet_block() -> ModelBuilder {
             tensor_4d(1, 64, 56, 56, f),
         )
         .op("tensor.relu", &["bn1"], "a1", tensor_4d(1, 64, 56, 56, f))
-        .op(
+        .op_with_attrs(
             "tensor.conv2d",
             &["a1", "w2"],
             "c2",
             tensor_4d(1, 64, 56, 56, f),
+            vec![("padding", lift_core::attributes::Attribute::Integer(1))],
         )
         .op(
             "tensor.batchnorm",

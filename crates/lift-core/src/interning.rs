@@ -7,7 +7,7 @@ pub struct StringId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeInternId(pub u32);
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct StringInterner {
     map: HashMap<String, StringId>,
     strings: Vec<String>,
@@ -31,6 +31,9 @@ impl StringInterner {
     pub fn resolve(&self, id: StringId) -> &str {
         &self.strings[id.0 as usize]
     }
+    pub fn try_resolve(&self, id: StringId) -> Option<&str> {
+        self.strings.get(id.0 as usize).map(String::as_str)
+    }
 
     pub fn len(&self) -> usize {
         self.strings.len()
@@ -41,7 +44,7 @@ impl StringInterner {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct TypeInterner {
     map: HashMap<crate::types::CoreType, TypeInternId>,
     types: Vec<crate::types::CoreType>,
@@ -64,6 +67,9 @@ impl TypeInterner {
 
     pub fn resolve(&self, id: crate::types::TypeId) -> &crate::types::CoreType {
         &self.types[id.0 .0 as usize]
+    }
+    pub fn try_resolve(&self, id: crate::types::TypeId) -> Option<&crate::types::CoreType> {
+        self.types.get(id.0 .0 as usize)
     }
 
     pub fn len(&self) -> usize {

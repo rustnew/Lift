@@ -59,25 +59,63 @@ impl Pass for ConstantFolding {
             // Try to fold based on operation
             let folded_value = match op_name.as_str() {
                 "tensor.add" if const_values.len() == 2 => {
-                    fold_binary_int(&const_values, |a, b| a + b)
+                    fold_binary_int(&const_values, i64::checked_add)
                         .or_else(|| fold_binary_float(&const_values, |a, b| a + b))
                 }
                 "tensor.sub" if const_values.len() == 2 => {
-                    fold_binary_int(&const_values, |a, b| a - b)
+                    fold_binary_int(&const_values, i64::checked_sub)
                         .or_else(|| fold_binary_float(&const_values, |a, b| a - b))
                 }
                 "tensor.mul" if const_values.len() == 2 => {
-                    fold_binary_int(&const_values, |a, b| a * b)
+                    fold_binary_int(&const_values, i64::checked_mul)
                         .or_else(|| fold_binary_float(&const_values, |a, b| a * b))
                 }
                 "tensor.neg" if const_values.len() == 1 => match const_values[0] {
-                    Some(Attribute::Integer(v)) => Some(Attribute::Integer(-v)),
+                    Some(Attribute::Integer(v)) => v.checked_neg().map(Attribute::Integer),
                     Some(Attribute::Float(v)) => Some(Attribute::Float(-v)),
                     _ => None,
                 },
                 _ => None,
             };
 
+            let folded_value = folded_value.filter(|value| {
+                let Some(ty) = op.results.first().and_then(|key| ctx.value_type(*key)) else {
+                    return false;
+                };
+                match (value, ctx.resolve_type(ty)) {
+                    (
+                        Attribute::Integer(value),
+                        lift_core::types::CoreType::Integer {
+                            bits: 1..=64,
+                            signed: true,
+                        },
+                    ) => {
+                        let lift_core::types::CoreType::Integer { bits, .. } = ctx.resolve_type(ty)
+                        else {
+                            unreachable!()
+                        };
+                        let bound = 1i128 << (bits - 1);
+                        i128::from(*value) >= -bound && i128::from(*value) < bound
+                    }
+                    (
+                        Attribute::Integer(value),
+                        lift_core::types::CoreType::Integer {
+                            bits: 1..=64,
+                            signed: false,
+                        },
+                    ) => {
+                        let lift_core::types::CoreType::Integer { bits, .. } = ctx.resolve_type(ty)
+                        else {
+                            unreachable!()
+                        };
+                        *value >= 0 && i128::from(*value) < (1i128 << bits)
+                    }
+                    (Attribute::Float(value), lift_core::types::CoreType::Float { bits: 64 }) => {
+                        value.is_finite()
+                    }
+                    _ => false,
+                }
+            });
             if let Some(new_val) = folded_value {
                 // Intern strings before borrowing ops mutably
                 let const_name = ctx.intern_string("core.constant");
@@ -107,11 +145,11 @@ impl Pass for ConstantFolding {
 
 fn fold_binary_int(
     values: &[Option<&Attribute>],
-    f: impl Fn(i64, i64) -> i64,
+    f: impl Fn(i64, i64) -> Option<i64>,
 ) -> Option<Attribute> {
     match (values.first()?, values.get(1)?) {
         (Some(Attribute::Integer(a)), Some(Attribute::Integer(b))) => {
-            Some(Attribute::Integer(f(*a, *b)))
+            f(*a, *b).map(Attribute::Integer)
         }
         _ => None,
     }

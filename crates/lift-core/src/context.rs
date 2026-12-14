@@ -13,7 +13,7 @@ use crate::types::{
 use crate::values::{DefSite, ValueData, ValueKey};
 use slotmap::SlotMap;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Context {
     pub values: SlotMap<ValueKey, ValueData>,
     pub ops: SlotMap<OpKey, OperationData>,
