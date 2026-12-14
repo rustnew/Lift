@@ -626,17 +626,18 @@ mod tests {
 
     #[test]
     fn test_write_lif() {
-        let path = "/tmp/lift_builder_test.lif";
+        let path = std::env::temp_dir().join(format!("lift-builder-{}.lif", std::process::id()));
         ModelBuilder::new("write_test")
             .function("f")
             .param("x", tensor(&[8], DataType::FP32))
             .op("tensor.relu", &["x"], "y", tensor(&[8], DataType::FP32))
             .returns("y")
             .done()
-            .write_lif(path)
+            .write_lif(&path.to_string_lossy())
             .unwrap();
 
-        let content = std::fs::read_to_string(path).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
         assert!(content.contains("#dialect tensor"));
         assert!(content.contains("tensor.relu"));
     }

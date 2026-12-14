@@ -27,13 +27,13 @@ fn main() {
         .parse()
         .unwrap();
     assert!((1..=1000).contains(&repeats));
-    for iteration in 0..repeats {
+    for _iteration in 0..repeats {
         roundtrip(count);
         #[cfg(target_os = "linux")]
         if repeats > 1 {
             let status = std::fs::read_to_string("/proc/self/status").unwrap();
             if let Some(rss) = status.lines().find(|line| line.starts_with("VmRSS:")) {
-                eprintln!("iteration={} {rss}", iteration + 1);
+                eprintln!("iteration={} {rss}", _iteration + 1);
             }
         }
     }
