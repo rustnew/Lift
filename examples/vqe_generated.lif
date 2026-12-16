@@ -2,12 +2,12 @@
 
 module @vqe_circuit {
 
-    func @ansatz(%q0: qubit, %q1: qubit) -> qubit {
-        %q0a = "quantum.ry"(%q0) : (qubit) -> qubit
-        %q1a = "quantum.ry"(%q1) : (qubit) -> qubit
-        %q0b = "quantum.cx"(%q0a, %q1a) : (qubit, qubit) -> qubit
-        %q0c = "quantum.rz"(%q0b) : (qubit) -> qubit
-        return %q0c
+    func @ansatz(%q0: qubit, %q1: qubit) -> (qubit, qubit) {
+        %q0a = "quantum.ry"(%q0) {angle = 0.5} : (qubit) -> qubit
+        %q1a = "quantum.ry"(%q1) {angle = 1.0} : (qubit) -> qubit
+        %q0b, %q1b = "quantum.cx"(%q0a, %q1a) : (qubit, qubit) -> (qubit, qubit)
+        %q0c = "quantum.rz"(%q0b) {angle = 0.3} : (qubit) -> qubit
+        return %q0c, %q1b
     }
 
 }

@@ -24,11 +24,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Prepare mdbook sources
-        run: |
-          cp README.md CHANGELOG.md CONTRIBUTING.md book/src/
-          cp docs/LIFT_Guide.md docs/LIFT_Manual.md docs/CAPABILITIES.md \
-             docs/DIALECTS.md docs/LIFT_design.md docs/PUBLISHING.md \
-             docs/STRATEGY.md docs/ROADMAP-v0.5.md docs/ANNOUNCEMENTS.md book/src/
+        run: python3 scripts/prepare_book.py
 
       - name: Setup mdBook
         uses: peaceiris/actions-mdbook@v2
@@ -36,7 +32,10 @@ jobs:
           mdbook-version: '0.4.40'
 
       - name: Build book
-        run: mdbook build book
+        run: mdbook build target/book-staging
+
+      - name: Check rendered links
+        run: python3 scripts/prepare_book.py --check-rendered
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -44,7 +43,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: book/book
+          path: target/book-staging/book
 
       - name: Deploy to GitHub Pages
         id: deployment

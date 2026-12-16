@@ -1,3 +1,9 @@
+> Source-checkout documentation. Executable tensor support is limited to
+> [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md). Hybrid algorithms, quantization,
+> FlashAttention and hardware targeting below describe IR/configuration APIs,
+> unless execution is explicitly demonstrated. GPU/QPU execution is unavailable.
+> Published packages may lag this checkout.
+
 # LIFT User Manual — Complete Usage Guide
 
 > **LIFT** — *Language for Intelligent Frameworks and Technologies*
@@ -91,7 +97,7 @@ The unified pipeline: **import → verify → analyse → optimise → predict �
 git clone https://github.com/rustnew/Lift.git
 cd Lift
 cargo build --release
-cargo test --workspace   # 541 tests, all pass
+cargo test --workspace   # the workspace regression suite, all pass
 ```
 
 ### 2.3 Use as a Library
@@ -405,15 +411,15 @@ let b = TensorTypeInfo {
 };
 
 // Shape inference
-let output = ShapeInference::infer_output_shape(&TensorOp::MatMul, &[&a, &b]).unwrap();
+let output = ShapeInference::infer_output_shape(&TensorOp::MatMul, &[&a, &b], None).unwrap();
 // output[0].shape = [2, 4]
 
 // FLOPs: 2*M*N*K = 2*2*4*3 = 48
-let flops = ShapeInference::compute_flops(&TensorOp::MatMul, &[&a, &b]);
+let flops = ShapeInference::compute_flops(&TensorOp::MatMul, &[&a, &b], None);
 assert_eq!(flops, Some(48));
 
 // Memory bytes: input A + input B + output
-let mem = ShapeInference::compute_memory_bytes(&TensorOp::MatMul, &[&a, &b]);
+let mem = ShapeInference::compute_memory_bytes(&TensorOp::MatMul, &[&a, &b], None);
 println!("Memory: {:?} bytes", mem);
 ```
 
@@ -516,7 +522,7 @@ let q = TensorTypeInfo {
     dtype: DataType::FP32, layout: MemoryLayout::Contiguous,
 };
 
-let flops = ShapeInference::compute_flops(&TensorOp::Attention, &[&q, &q, &q]);
+let flops = ShapeInference::compute_flops(&TensorOp::Attention, &[&q, &q, &q], None);
 println!("Attention FLOPs: {:?}", flops);
 // 4 × 1 × 8 × 2048 × 2048 × 64 ≈ 8.6 billion
 ```
@@ -806,29 +812,23 @@ println!("Total evaluations: {}", config.total_evaluations());
 // 1 (backprop) + 40 (param shift) = 41
 ```
 
-### 8.5 VQE Pipeline in `.lif`
+### 8.5 Variational IR example
 
-```
+This example verifies resource flow; it does not execute a VQE optimization loop
+or compute an energy/gradient numerically. Both circuit outputs are measured.
+
+```lif
 #dialect tensor
 #dialect quantum
 #dialect hybrid
-
 module @vqe {
-    func @step(%data: tensor<1x4xf32>, %q0: qubit, %q1: qubit) -> f32 {
-        // 1. Encode classical data
-        %encoded = "hybrid.encode"(%data) : (tensor<1x4xf32>) -> tensor<1x4xf32>
-
-        // 2. Variational ansatz
+    func @step(%q0: qubit, %q1: qubit) -> tensor<1xf32> {
         %q2 = "quantum.ry"(%q0) {angle = 0.5} : (qubit) -> qubit
         %q3, %q4 = "quantum.cx"(%q2, %q1) : (qubit, qubit) -> (qubit, qubit)
         %q5 = "quantum.rz"(%q3) {angle = 1.2} : (qubit) -> qubit
-
-        // 3. Measure expectation value
-        %energy = "hybrid.measure_expectation"(%q5) : (qubit) -> f32
-
-        // 4. Compute gradient
-        %grad = "hybrid.parameter_shift"(%energy) : (f32) -> f32
-
+        %b = "quantum.measure"(%q4) : (qubit) -> bit
+        %energy = "hybrid.measure_expectation"(%q5) : (qubit) -> tensor<1xf32>
+        %grad = "hybrid.parameter_shift"(%energy) : (tensor<1xf32>) -> tensor<1xf32>
         return %energy
     }
 }
@@ -868,12 +868,10 @@ module @vqe {
 
 You have existing models in ONNX, PyTorch FX, or OpenQASM format and want to bring them into LIFT for unified optimisation and analysis.
 
-> **These three importers are skeletons today** (see
-> [docs/CAPABILITIES.md](CAPABILITIES.md)): they parse the source format
-> enough to find the top-level node list, but they do not convert a single
-> node into a LIFT operation — you get back a valid, empty module+function.
-> The APIs below are real and tested; the *conversion* they're described as
-> doing is the v0.5 roadmap item, not today's behaviour.
+> ONNX import supports static FP32 protobuf-JSON MatMul/Add/Relu graphs.
+> Binary models, initializers and other operators are rejected. PyTorch FX and
+> OpenQASM import return explicit unimplemented errors; they do not produce
+> successfully imported empty graphs.
 
 ### 9.2 ONNX Import
 
@@ -907,7 +905,7 @@ let json: serde_json::Value = serde_json::from_str(
 let mut ctx = Context::new();
 PyTorchFxImporter::new()
     .import_from_json(&mut ctx, &json)
-    .expect("FX import failed");
+    .expect_err("FX import is not implemented");
 ```
 
 ### 9.4 OpenQASM 3.0 Import
@@ -922,17 +920,17 @@ let source = std::fs::read_to_string("circuit.qasm").unwrap();
 let mut ctx = Context::new();
 OpenQasm3Importer::new()
     .import_from_source(&mut ctx, &source)
-    .expect("QASM import failed");
+    .expect_err("QASM import is not implemented");
 
-// Optimise the (currently empty) circuit
+// No circuit is imported; the following pass setup is illustrative only.
 let mut pm = PassManager::new();
 pm.add_pass(Box::new(lift_opt::GateCancellation));
 pm.add_pass(Box::new(lift_opt::RotationMerge));
 pm.run_all(&mut ctx);
 ```
 
-`import_from_source` checks for a valid `OPENQASM 3`/`OPENQASM 2` version
-header and creates an empty `circuit` function — it does not yet parse gates.
+`import_from_source` validates a version header and then returns an explicit
+unimplemented error. Gate translation is unavailable.
 
 ### 9.5 Import → Analyse → Compare
 
@@ -1106,7 +1104,7 @@ use lift_opt::QuantisationPass;
 use lift_core::pass::PassManager;
 
 let mut pm = PassManager::new();
-pm.add_pass(Box::new(QuantisationPass));
+pm.add_pass(Box::new(QuantisationPass::default()));
 pm.run_all(&mut ctx);
 ```
 
@@ -1147,94 +1145,50 @@ After optimisation, you need to compile the IR to executable code for GPU/CPU or
 
 ### 12.2 Export to LLVM IR
 
-> **Skeleton today** (see [docs/CAPABILITIES.md](CAPABILITIES.md)): the
-> exporter emits function signatures with each tensor op as an LLVM
-> *comment* (`; tensor.matmul`), not a real computation — no cuBLAS/cuDNN
-> calls, no memory management. `clang`/`llc` will happily compile the
-> output, but the resulting binary does nothing; it isn't yet a path to a
-> working executable.
-
-```rust
-use lift_export::LlvmExporter;
-
-let exporter = LlvmExporter::new();
-let llvm_ir = exporter.export(&ctx).expect("LLVM export failed");
-
-std::fs::write("output.ll", &llvm_ir).unwrap();
-println!("Written {} bytes of LLVM IR", llvm_ir.len());
-```
-
-The output is syntactically valid LLVM IR, so tooling accepts it:
+LLVM export produces executable CPU code for static contiguous f32/f64 MatMul,
+arithmetic and selected activations. Unsupported operators, attributes, layouts
+and types fail before output is written. Link the shipped C runtime and supply
+an ABI-compatible caller; see [the C ABI](PRODUCTION-SUBSET.md).
 
 ```bash
-# Compiles cleanly — but runs as a no-op today, see the note above
-clang -O3 output.ll -o model
-
-# Or to object file
-llc -O3 output.ll -filetype=obj -o model.o
+lift export examples/tensor_mlp.lif --backend llvm -o model.ll
 ```
+
+```rust
+let llvm_ir = lift_export::LlvmExporter::new().export(&ctx)?;
+std::fs::write("model.ll", llvm_ir)?;
+```
+
+There is no cuBLAS/cuDNN/GPU runtime in this backend.
 
 ### 12.3 Export to ONNX
 
+The CLI writes binary ModelProto by default when an output file is supplied.
+The library's `export_binary` produces the same model; `export` is protobuf text
+and `export_json` is protobuf JSON. Opset 21 and IR version 10 are used.
+
 ```rust
-use lift_export::OnnxExporter;
-
-let exporter = OnnxExporter::new();
-let onnx = exporter.export(&ctx).expect("ONNX export failed");
-
-std::fs::write("model.onnx", &onnx).unwrap();
-
-// JSON format also available
-let onnx_json = exporter.export_json(&ctx).expect("ONNX JSON export failed");
-std::fs::write("model_onnx.json", &onnx_json).unwrap();
+let exporter = lift_export::OnnxExporter::new();
+std::fs::write("model.onnx", exporter.export_binary(&ctx)?)?;
+std::fs::write("model.pbtxt", exporter.export(&ctx)?)?;
+std::fs::write("model.json", exporter.export_json(&ctx)?)?;
 ```
 
-The output is ONNX **protobuf text format** at opset version 21 — human-readable
-and diffable, using the same operator set (standard ops plus Microsoft
-extensions for attention/MoE/fused ops) that PyTorch, TensorFlow/`tf2onnx`,
-TensorRT, and ONNX Runtime all understand. Most of those tools load the
-**binary** protobuf `.onnx` format by default, though; `export_json` gives you
-JSON, and text-to-binary conversion (e.g. via `onnx.load`+`save` in Python,
-or `protoc --encode`) is a separate step this exporter doesn't do yet.
-
-**Key ONNX op mappings:**
-
-| LIFT Operation | ONNX Operator | Domain |
-|----------------|---------------|--------|
-| `tensor.matmul` | `MatMul` | standard |
-| `tensor.linear` | `Gemm` | standard |
-| `tensor.relu` | `Relu` | standard |
-| `tensor.gelu` | `Gelu` | standard |
-| `tensor.softmax` | `Softmax` | standard |
-| `tensor.layernorm` | `LayerNormalization` | standard |
-| `tensor.rmsnorm` | `SimplifiedLayerNormalization` | com.microsoft |
-| `tensor.conv2d` | `Conv` | standard |
-| `tensor.attention` | `Attention` | com.microsoft |
-| `tensor.flash_attention` | `MultiHeadAttention` | com.microsoft |
-| `tensor.grouped_query_attention` | `GroupQueryAttention` | com.microsoft |
-| `tensor.quantize` | `QuantizeLinear` | standard |
-| `tensor.dequantize` | `DequantizeLinear` | standard |
-| `tensor.moe_dispatch` | `MoE` | com.microsoft |
-| `tensor.fused_matmul_bias_relu` | `FusedMatMul` | com.microsoft |
-| + 55 more operations | | |
+Supported compute includes MatMul, arithmetic, selected activations, Softmax and
+restricted Conv2D. Supported fused matmul/bias/ReLU expands to standard nodes.
+Attention, MoE, quantization and arbitrary vendor operations are rejected.
+Exact restrictions and dtype preservation are in [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md).
 
 ### 12.4 Export to OpenQASM 3.0
 
-```rust
-use lift_export::QasmExporter;
-
-let exporter = QasmExporter::new();
-let qasm = exporter.export(&ctx).expect("QASM export failed");
-
-std::fs::write("circuit.qasm", &qasm).unwrap();
+```bash
+lift export examples/quantum_bell.lif --backend qasm -o circuit.qasm
 ```
 
-The output is standard OpenQASM 3.0 executable on:
-- **IBM Quantum** (via Qiskit)
-- **Rigetti** (via pyQuil)
-- **IonQ** (via native API)
-- **Quantinuum** (via TKET)
-- Any OpenQASM 3.0 compatible platform
+The exporter includes `stdgates.inc` and emits a restricted single-block circuit.
+Provider-specific gates without implemented standard definitions are rejected.
+This is an experimental interchange path, not a QPU connector or evidence of
+compatibility with every IBM/Rigetti/IonQ/Quantinuum device.
 
 ### 12.5 Full Export Pipeline
 
@@ -1620,7 +1574,7 @@ use lift_sim::cost::CostModel;
 use lift_predict::roofline::predict_performance;
 use lift_export::LlvmExporter;
 
-// ── 1. Import (skeleton today — produces an empty module+function,
+// ── 1. Import (restricted FP32 ONNX JSON subset; unsupported graphs fail,
 //    see docs/CAPABILITIES.md) ──
 let onnx_json: serde_json::Value = serde_json::from_str(
     &std::fs::read_to_string("model.onnx.json").unwrap()
@@ -2176,8 +2130,8 @@ std::fs::write("my_mlp.onnx", &onnx).unwrap();
 | `CoreType` | `Integer`, `Float`, `Boolean`, `Tuple`, `Function`, `Opaque`, `Void`, `Index` |
 | `TypeData` | `None`, `Tensor(TensorTypeInfo)`, `Qubit`, `ClassicalBit`, `Hamiltonian`, `QuantumState` |
 | `DataType` | `FP32`, `FP16`, `BF16`, `FP64`, `INT8`, `INT16`, `INT32`, `INT64`, `UINT8`, `Bool` |
-| `Dimension` | `Constant(usize)`, `Dynamic` |
-| `MemoryLayout` | `Contiguous`, `Strided`, `Blocked` |
+| `Dimension` | `Constant(usize)`, `Symbolic(String)`, `Product(Vec<Dimension>)` |
+| `MemoryLayout` | `Contiguous`, `NCHW`, `NHWC`, `Strided`, `Tiled` |
 
 **Attributes:**
 
@@ -2201,9 +2155,9 @@ std::fs::write("my_mlp.onnx", &onnx).unwrap();
 | `TensorOp::is_convolution()` → `bool` | True for conv ops |
 | `TensorOp::is_fused()` → `bool` | True for fused kernels |
 | `TensorOp::is_gradient()` → `bool` | True for gradient ops |
-| `ShapeInference::infer_output_shape(op, inputs)` → `Result<Vec<TensorTypeInfo>>` | Infer output shapes |
-| `ShapeInference::compute_flops(op, inputs)` → `Option<u64>` | Count FLOPs |
-| `ShapeInference::compute_memory_bytes(op, inputs)` → `Option<u64>` | Estimate memory |
+| `ShapeInference::infer_output_shape(op, inputs, attrs)` → `Result<Vec<TensorTypeInfo>>` | Infer output shapes |
+| `ShapeInference::compute_flops(op, inputs, attrs)` → `Option<u64>` | Count FLOPs |
+| `ShapeInference::compute_memory_bytes(op, inputs, attrs)` → `Option<u64>` | Estimate memory |
 
 ### 21.4 lift-quantum API
 
@@ -2437,3 +2391,18 @@ lift export input.lif --backend qasm -o circuit.qasm
 ---
 
 *LIFT v0.4.8 — MIT License — https://github.com/rustnew/Lift*
+
+## Multiwire model construction
+
+Use `FunctionBuilderHandle::op_multi(name, inputs, results)` for gates such as
+CX, and `returns_many(names)` to preserve every live wire. Both `build_context`
+and `build_lif` retain the same result/return order. The generated VQE ansatz is
+an IR example with fixed rotation angles, not an executed optimization loop.
+
+The current ideal IR simulator supports H, X, Z, RZ and CX, up to 20 qubits.
+KrausChannel::try_depolarizing accepts finite p in [0,1] and one to four qubits.
+KrausChannel::new rejects malformed/non-finite/non-trace-preserving operators.
+The legacy infallible channel constructors panic on invalid probabilities;
+use checked construction for external inputs. NoiseModel::try_fidelity returns
+an error for an invalid estimate; fidelity() returns NaN for malformed Kraus
+operators. Scalar composed-noise estimates remain heuristic.

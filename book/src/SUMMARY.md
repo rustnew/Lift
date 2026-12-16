@@ -6,20 +6,25 @@
 
 # User Documentation
 
-- [LIFT Guide](LIFT_Guide.md)
-- [LIFT Manual](LIFT_Manual.md)
-- [Capabilities](CAPABILITIES.md)
-- [Dialects Reference](DIALECTS.md)
-- [Strategic Business Guide](STRATEGY.md)
+- [LIFT Guide](docs/LIFT_Guide.md)
+- [LIFT Manual](docs/LIFT_Manual.md)
+- [Capabilities](docs/CAPABILITIES.md)
+- [Executable CPU Subset and ABI](docs/PRODUCTION-SUBSET.md)
+- [Quantum and Documentation Stabilization](docs/QUANTUM-STABILIZATION.md)
+- [Dialects Reference](docs/DIALECTS.md)
+- [Evaluation and Integration Guide](docs/STRATEGY.md)
 
 # Design
 
-- [Architecture & Design](LIFT_design.md)
-- [v0.5 Roadmap](ROADMAP-v0.5.md)
+- [Architecture & Design](docs/LIFT_design.md)
+- [Initial Stability Audit](docs/STABILITY-AUDIT.md)
+- [Historical v0.5 Roadmap](docs/ROADMAP-v0.5.md)
 
 # Project
 
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
-- [Publishing & Visibility](PUBLISHING.md)
-- [Community Announcements](ANNOUNCEMENTS.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Security Policy](SECURITY.md)
+- [Publishing & Visibility](docs/PUBLISHING.md)
+- [Project Description](docs/ANNOUNCEMENTS.md)

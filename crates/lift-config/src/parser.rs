@@ -26,7 +26,7 @@ impl ConfigParser {
         let mut kv_map: HashMap<String, HashMap<String, String>> = HashMap::new();
 
         for (line_num, line) in source.lines().enumerate() {
-            let trimmed = line.trim();
+            let trimmed = strip_comment(line).trim();
 
             if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
                 continue;
@@ -42,7 +42,14 @@ impl ConfigParser {
             // Key = value
             if let Some((key, value)) = trimmed.split_once('=') {
                 let key = key.trim().to_string();
-                let value = value.trim().trim_matches('"').to_string();
+                let raw = value.trim();
+                if raw.starts_with('"') != raw.ends_with('"') || raw == "\"" {
+                    return Err(ConfigError::ParseError {
+                        line: line_num + 1,
+                        message: "unterminated quoted value".into(),
+                    });
+                }
+                let value = raw.trim_matches('"').to_string();
                 kv_map
                     .entry(current_section.clone())
                     .or_default()
@@ -70,19 +77,19 @@ impl ConfigParser {
 
         if let Some(budget) = kv_map.get("budget") {
             if let Some(v) = budget.get("max_flops") {
-                config.budget.max_flops = v.parse().ok();
+                config.budget.max_flops = Some(parse_value(v, "budget.max_flops")?);
             }
             if let Some(v) = budget.get("max_memory_bytes") {
-                config.budget.max_memory_bytes = v.parse().ok();
+                config.budget.max_memory_bytes = Some(parse_value(v, "budget.max_memory_bytes")?);
             }
             if let Some(v) = budget.get("max_time_ms") {
-                config.budget.max_time_ms = v.parse().ok();
+                config.budget.max_time_ms = Some(parse_value(v, "budget.max_time_ms")?);
             }
             if let Some(v) = budget.get("min_fidelity") {
-                config.budget.min_fidelity = v.parse().ok();
+                config.budget.min_fidelity = Some(parse_value(v, "budget.min_fidelity")?);
             }
             if let Some(v) = budget.get("max_circuit_depth") {
-                config.budget.max_circuit_depth = v.parse().ok();
+                config.budget.max_circuit_depth = Some(parse_value(v, "budget.max_circuit_depth")?);
             }
         }
 
@@ -102,7 +109,8 @@ impl ConfigParser {
                 };
             }
             if let Some(max_iter) = opt.get("max_iterations") {
-                config.optimisation.max_iterations = max_iter.parse().unwrap_or(10);
+                config.optimisation.max_iterations =
+                    parse_value(max_iter, "optimisation.max_iterations")?;
             }
             if let Some(passes) = opt.get("passes") {
                 config.optimisation.passes = passes
@@ -122,16 +130,20 @@ impl ConfigParser {
 
         if let Some(sim) = kv_map.get("simulation") {
             if let Some(v) = sim.get("shape_propagation") {
-                config.simulation.enable_shape_propagation = v == "true";
+                config.simulation.enable_shape_propagation =
+                    parse_value(v, "simulation.shape_propagation")?;
             }
             if let Some(v) = sim.get("flop_counting") {
-                config.simulation.enable_flop_counting = v == "true";
+                config.simulation.enable_flop_counting =
+                    parse_value(v, "simulation.flop_counting")?;
             }
             if let Some(v) = sim.get("memory_analysis") {
-                config.simulation.enable_memory_analysis = v == "true";
+                config.simulation.enable_memory_analysis =
+                    parse_value(v, "simulation.memory_analysis")?;
             }
             if let Some(v) = sim.get("noise_simulation") {
-                config.simulation.enable_noise_simulation = v == "true";
+                config.simulation.enable_noise_simulation =
+                    parse_value(v, "simulation.noise_simulation")?;
             }
         }
 
@@ -143,26 +155,100 @@ impl ConfigParser {
                     .unwrap_or_else(|| "linear".into()),
                 num_qubits: quantum
                     .get("num_qubits")
-                    .and_then(|v| v.parse().ok())
+                    .map(|v| parse_value(v, "quantum.num_qubits"))
+                    .transpose()?
                     .unwrap_or(5),
                 error_mitigation: quantum.get("error_mitigation").cloned(),
-                shots: quantum.get("shots").and_then(|v| v.parse().ok()),
+                shots: quantum
+                    .get("shots")
+                    .map(|v| parse_value(v, "quantum.shots"))
+                    .transpose()?,
                 provider: quantum
                     .get("provider")
-                    .and_then(|v| QuantumProvider::from_str_opt(v)),
+                    .map(|v| {
+                        QuantumProvider::from_str_opt(v).ok_or_else(|| ConfigError::InvalidValue {
+                            field: "quantum.provider".into(),
+                            value: v.clone(),
+                        })
+                    })
+                    .transpose()?,
             };
             config.quantum = Some(qc);
         }
 
+        validate(&config)?;
         Ok(config)
     }
 
     pub fn parse_json(&self, json: &str) -> Result<LithConfig, ConfigError> {
-        serde_json::from_str(json).map_err(|e| ConfigError::ParseError {
+        let config = serde_json::from_str(json).map_err(|e| ConfigError::ParseError {
             line: 0,
             message: format!("JSON parse error: {}", e),
-        })
+        })?;
+        validate(&config)?;
+        Ok(config)
     }
+}
+
+fn parse_value<T: std::str::FromStr>(value: &str, field: &str) -> Result<T, ConfigError> {
+    value.parse().map_err(|_| ConfigError::InvalidValue {
+        field: field.into(),
+        value: value.into(),
+    })
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quoted && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            quoted = !quoted;
+        }
+        if !quoted && (ch == '#' || line[i..].starts_with("//")) {
+            return &line[..i];
+        }
+    }
+    line
+}
+
+fn validate(config: &LithConfig) -> Result<(), ConfigError> {
+    let invalid = |field: &str, value: String| ConfigError::InvalidValue {
+        field: field.into(),
+        value,
+    };
+    if let Some(t) = config.budget.max_time_ms {
+        if !t.is_finite() || t < 0.0 {
+            return Err(invalid("budget.max_time_ms", t.to_string()));
+        }
+    }
+    if let Some(f) = config.budget.min_fidelity {
+        if !f.is_finite() || !(0.0..=1.0).contains(&f) {
+            return Err(invalid("budget.min_fidelity", f.to_string()));
+        }
+    }
+    if config.optimisation.max_iterations == 0 {
+        return Err(invalid("optimisation.max_iterations", "0".into()));
+    }
+    if let Some(q) = &config.quantum {
+        if q.num_qubits == 0 {
+            return Err(invalid("quantum.num_qubits", "0".into()));
+        }
+        if q.shots == Some(0) {
+            return Err(invalid("quantum.shots", "0".into()));
+        }
+        if !["linear", "grid", "heavy_hex", "all_to_all", "tree"].contains(&q.topology.as_str()) {
+            return Err(invalid("quantum.topology", q.topology.clone()));
+        }
+    }
+    Ok(())
 }
 
 impl Default for ConfigParser {
@@ -174,6 +260,34 @@ impl Default for ConfigParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comments_preserve_quoted_hash_and_slashes() {
+        let config=ConfigParser::new().parse("[target]\ndevice=\"url://host#part\" # comment\n[optimisation]\nlevel=\"O3\" // comment\n[budget]\nmax_flops=100 # comment\n").unwrap();
+        assert_eq!(config.target.device.as_deref(), Some("url://host#part"));
+        assert_eq!(config.budget.max_flops, Some(100));
+        assert_eq!(config.optimisation.level, OptLevel::O3);
+    }
+
+    #[test]
+    fn invalid_settings_fail_instead_of_disabling_constraints() {
+        for source in [
+            "[budget]\nmax_flops=nope",
+            "[budget]\nmax_memory_bytes=-1",
+            "[budget]\nmax_time_ms=NaN",
+            "[budget]\nmin_fidelity=1.1",
+            "[quantum]\nnum_qubits=nope",
+            "[quantum]\nnum_qubits=0",
+            "[quantum]\nshots=-1",
+            "[quantum]\nprovider=unknown",
+            "[quantum]\ntopology=unknown",
+            "[optimisation]\nmax_iterations=nope",
+            "[simulation]\nnoise_simulation=yes",
+            "[target]\ndevice=\"unterminated",
+        ] {
+            assert!(ConfigParser::new().parse(source).is_err(), "{source}");
+        }
+    }
 
     #[test]
     fn test_parse_lith_config() {

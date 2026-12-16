@@ -115,3 +115,70 @@ fn misspelled_pass_names_fail_instead_of_silently_skipping_work() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("dcee"));
     assert!(!fixture.0.join("out.lif").exists());
 }
+
+#[test]
+fn violated_budgets_never_replace_existing_output() {
+    let source = r#"module @m {func @f(%x:tensor<2xf32>)->tensor<2xf32>{
+    %y="tensor.relu"(%x):(tensor<2xf32>)->tensor<2xf32> return %y }}"#;
+    let fixture = Fixture::new(source);
+    for budget in ["max_flops = 0", "max_memory_bytes = 1", "max_time_ms = 0"] {
+        std::fs::write(
+            fixture.0.join("config.lith"),
+            format!("[budget]\n{budget}\n[optimisation]\nlevel=O0\n"),
+        )
+        .unwrap();
+        std::fs::write(fixture.0.join("out.lif"), "existing output").unwrap();
+        let output = fixture.run(&["optimise", "-c", "config.lith", "-o", "out.lif"]);
+        assert!(
+            !output.status.success(),
+            "{budget}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.0.join("out.lif")).unwrap(),
+            "existing output"
+        );
+    }
+}
+
+#[test]
+fn quantum_depth_and_fidelity_budgets_are_enforced() {
+    let fixture = Fixture::new(
+        r#"module @m {func @f(%q:qubit)->qubit{
+    %a="quantum.h"(%q):(qubit)->qubit %b="quantum.x"(%a):(qubit)->qubit return %b }}"#,
+    );
+    for budget in ["max_circuit_depth = 1", "min_fidelity = 1.0"] {
+        std::fs::write(
+            fixture.0.join("config.lith"),
+            format!("[budget]\n{budget}\n[optimisation]\nlevel=O0\n"),
+        )
+        .unwrap();
+        assert!(!fixture
+            .run(&["optimise", "-c", "config.lith", "-o", "out.lif"])
+            .status
+            .success());
+        assert!(!fixture.0.join("out.lif").exists());
+    }
+}
+
+#[test]
+fn cli_rejects_invalid_quantum_contracts() {
+    for source in [
+        r#"module @m {func @f(%a:f32)->qubit{%q="quantum.h"(%a):(f32)->qubit return %q}}"#,
+        r#"module @m {func @f(%a:qubit,%b:qubit)->qubit{%q="quantum.cx"(%a,%b):(qubit,qubit)->qubit return %q}}"#,
+    ] {
+        assert!(!Fixture::new(source).run(&["verify"]).status.success());
+    }
+}
+
+#[test]
+fn sufficient_budget_and_inline_comments_succeed() {
+    let fixture = Fixture::new(VALID);
+    std::fs::write(fixture.0.join("config.lith"),"[budget]\nmax_memory_bytes=100000 # sufficient\n[optimisation]\nlevel=\"O0\" // valid comment\n").unwrap();
+    let output = fixture.run(&["optimise", "-c", "config.lith", "-o", "out.lif"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -1,5 +1,6 @@
 # Phi-3-mini optimization configuration
-# All 11 passes enabled for maximum optimization
+# Experimental transformation study. Static budgets deliberately cause refusal
+# while Phi3 estimates are incomplete; this is not an executable CPU pipeline.
 
 [target]
 backend = "llvm"

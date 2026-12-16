@@ -381,12 +381,87 @@ fn cmd_optimise(
         return Err("Optimisation failed; no output was written".into());
     }
 
+    enforce_optimisation_budgets(&ctx, &config)?;
+
     if let Some(out) = output_path {
         let ir = lift_core::printer::print_ir(&ctx);
         std::fs::write(out, ir).map_err(|e| format!("Failed to write output: {}", e))?;
         println!("Output written to: {}", out.display());
     }
 
+    Ok(())
+}
+
+fn enforce_optimisation_budgets(
+    ctx: &lift_core::Context,
+    config: &lift_config::LithConfig,
+) -> Result<(), String> {
+    let limits = &config.budget;
+    let tensor_limits = limits.max_flops.is_some()
+        || limits.max_memory_bytes.is_some()
+        || limits.max_time_ms.is_some();
+    let quantum_limits = limits.min_fidelity.is_some() || limits.max_circuit_depth.is_some();
+    if !tensor_limits && !quantum_limits {
+        return Ok(());
+    }
+    let report = lift_sim::analyze_module(ctx);
+    if report.num_hybrid_ops > 0 {
+        return Err("Cannot enforce budgets for opaque hybrid execution".into());
+    }
+    let budget = lift_sim::cost::Budget {
+        max_flops: limits.max_flops,
+        max_memory_bytes: limits.max_memory_bytes,
+        max_time_ms: limits.max_time_ms,
+        min_fidelity: limits.min_fidelity,
+        max_circuit_depth: limits.max_circuit_depth,
+    };
+    if tensor_limits {
+        if !report.estimates_complete {
+            return Err("Cannot enforce tensor budgets: analysis is incomplete".into());
+        }
+        budget.check_flops(report.total_flops)?;
+        budget.check_memory(report.peak_memory_bytes)?;
+        if let Some(max_time) = limits.max_time_ms {
+            let model = match config
+                .target
+                .device
+                .as_deref()
+                .unwrap_or("a100")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "a100" => lift_sim::cost::CostModel::a100(),
+                "h100" => lift_sim::cost::CostModel::h100(),
+                other => {
+                    return Err(format!(
+                        "Cannot enforce time budget: unsupported device {other}"
+                    ))
+                }
+            };
+            let predicted = lift_predict::predict_performance(&report, &model);
+            if predicted.predicted_time_ms > max_time {
+                return Err(format!(
+                    "Time budget exceeded: {} > {} ms (static model)",
+                    predicted.predicted_time_ms, max_time
+                ));
+            }
+        }
+    }
+    if quantum_limits {
+        if report.num_hybrid_ops > 0 {
+            return Err("Cannot enforce quantum budgets for opaque hybrid operations".into());
+        }
+        let analysis = lift_sim::analyze_quantum_ops(ctx);
+        budget.check_fidelity(analysis.estimated_fidelity)?;
+        if let Some(max_depth) = limits.max_circuit_depth {
+            if analysis.circuit_depth > max_depth {
+                return Err(format!(
+                    "Circuit depth budget exceeded: {} > {}",
+                    analysis.circuit_depth, max_depth
+                ));
+            }
+        }
+    }
     Ok(())
 }
 

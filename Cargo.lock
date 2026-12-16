@@ -172,7 +172,9 @@ dependencies = [
  "lift-core",
  "lift-export",
  "lift-opt",
+ "lift-quantum",
  "lift-sim",
+ "lift-tensor",
 ]
 
 [[package]]

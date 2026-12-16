@@ -79,12 +79,12 @@ python -m pip install -r tests/backend-requirements.txt
 LIFT_BIN=target/debug/lift python scripts/validate_backends.py
 ```
 
-The Rust suite has 601 passing tests. The updated example script has 84 checks,
+The Rust suite has 618 passing tests. The updated example script has 85 checks,
 including explicit rejection of unsupported exports and partial predictions.
 This replaces the previous script's assumption that every model is exportable
 to every backend.
 
-The independent backend suite has 13 test methods, including 40 primitive/dtype
+The independent backend suite has 14 test methods, including 40 primitive/dtype
 subcases. It uses ONNX 1.23.2, ONNX Runtime 1.32.0, NumPy 2.5.5 and Clang. It
 checks all three ONNX encodings with the official checker, runs models in ONNX
 Runtime, compiles/links LLVM with the shipped runtime, and compares to NumPy.
@@ -122,8 +122,12 @@ models, not measured hardware latency or actual allocator peaks.
 The full optimization catalog, provider-specific quantum exports, generic
 OpenQASM definitions, PyTorch/QASM import, GPU/QPU execution, binary ONNX import,
 multi-tenant isolation, coverage-guided fuzzing and long-duration concurrency
-qualification remain outside this tested subset. QASM wrappers that previously
-became comments now fail explicitly; other QASM output remains experimental.
+qualification remain outside this tested subset. QASM wrappers and provider gates without supported definitions fail explicitly.
+The standard-gate subset includes stdgates.inc and selected outputs are parsed
+with openqasm3 1.0.2; this is syntax qualification, not provider execution.
 The next production decision needs actual workloads, caller integration, resource
 budgets and service SLOs. No release or unrestricted industrial-readiness claim
 is made by these fixes.
+
+Further quantum contracts, channels, budget and documentation corrections are
+recorded in [QUANTUM-STABILIZATION.md](QUANTUM-STABILIZATION.md).

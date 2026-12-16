@@ -30,6 +30,9 @@ pub enum NoiseModel {
 }
 
 impl NoiseModel {
+    /// Fidelity estimate; Kraus channels use exact average gate fidelity relative
+    /// to identity. Malformed Kraus operators return NaN, never a placeholder.
+    /// Composed scalar estimates remain a product heuristic.
     pub fn fidelity(&self) -> f64 {
         match self {
             NoiseModel::Ideal => 1.0,
@@ -47,8 +50,37 @@ impl NoiseModel {
                 let p2 = (-gate_time_us / t2_us).exp();
                 (1.0 + p1 + 2.0 * p2) / 4.0
             }
-            NoiseModel::Kraus { .. } => 0.99, // approximate
+            NoiseModel::Kraus { operators } => {
+                let Some(first) = operators.first() else {
+                    return f64::NAN;
+                };
+                let d = (first.len() as f64).sqrt() as usize;
+                if d == 0 || d.checked_mul(d) != Some(first.len()) {
+                    return f64::NAN;
+                }
+                let matrices = operators
+                    .iter()
+                    .map(|data| crate::kraus::ComplexMatrix {
+                        rows: d,
+                        cols: d,
+                        data: data.clone(),
+                    })
+                    .collect();
+                crate::kraus::KrausChannel::new(matrices)
+                    .map(|ch| ch.average_gate_fidelity())
+                    .unwrap_or(f64::NAN)
+            }
             NoiseModel::Composed(models) => models.iter().map(|m| m.fidelity()).product(),
+        }
+    }
+
+    /// Checked estimate for consumers that must reject malformed models.
+    pub fn try_fidelity(&self) -> Result<f64, String> {
+        let value = self.fidelity();
+        if value.is_finite() && (0.0..=1.0).contains(&value) {
+            Ok(value)
+        } else {
+            Err("invalid noise model or Kraus channel".into())
         }
     }
 
@@ -108,6 +140,9 @@ impl CircuitNoise {
     pub fn add_gate(&mut self, noise: &GateNoise, is_two_qubit: bool) {
         self.total_fidelity *= noise.gate_fidelity;
         self.gate_count += 1;
+        // Calls represent a serial sequence; graph analysis replaces this with
+        // the dependency depth when independent gates are present.
+        self.circuit_depth += 1;
         self.total_time_us += noise.gate_time_us;
         if is_two_qubit {
             self.two_qubit_count += 1;

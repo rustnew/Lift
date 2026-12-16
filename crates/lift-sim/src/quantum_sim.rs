@@ -23,11 +23,27 @@ pub fn analyze_quantum_ops(ctx: &Context) -> QuantumAnalysis {
         ..Default::default()
     };
 
-    for (_op_key, op) in &ctx.ops {
+    let mut depths = std::collections::HashMap::new();
+    for op_key in ctx.blocks.values().flat_map(|block| block.ops.iter()) {
+        let Some(op) = ctx.ops.get(*op_key) else {
+            continue;
+        };
         let op_name = ctx.strings.resolve(op.name).to_string();
 
         if let Some(gate) = QuantumGate::from_name(&op_name) {
             analysis.gate_count += 1;
+            let input_depth = op
+                .inputs
+                .iter()
+                .filter_map(|v| depths.get(v))
+                .copied()
+                .max()
+                .unwrap_or(0usize);
+            let depth = input_depth.saturating_add(1);
+            for &value in &op.results {
+                depths.insert(value, depth);
+            }
+            analysis.circuit_depth = analysis.circuit_depth.max(depth);
             match gate.num_qubits() {
                 1 => {
                     analysis.one_qubit_gates += 1;
@@ -53,28 +69,27 @@ pub fn analyze_quantum_ops(ctx: &Context) -> QuantumAnalysis {
         }
     }
 
-    // Count qubits used
-    for (_val_key, val) in &ctx.values {
-        if ctx.is_qubit_type(val.ty) {
-            analysis.num_qubits_used += 1;
-        }
-    }
-    // Each qubit is defined multiple times in SSA form, estimate unique qubits
-    // as the number of qubit-typed block args
-    let mut qubit_block_args = 0;
-    for (_block_key, block) in &ctx.blocks {
-        for &arg in &block.args {
-            if let Some(val) = ctx.get_value(arg) {
-                if ctx.is_qubit_type(val.ty) {
-                    qubit_block_args += 1;
-                }
-            }
-        }
-    }
-    if qubit_block_args > 0 {
-        analysis.num_qubits_used = qubit_block_args;
-    }
+    // Count wires at their introduction, not every SSA gate result.
+    analysis.num_qubits_used = ctx
+        .blocks
+        .values()
+        .flat_map(|b| &b.args)
+        .filter(|v| ctx.values.get(**v).is_some_and(|v| ctx.is_qubit_type(v.ty)))
+        .count();
+    analysis.num_qubits_used += ctx
+        .ops
+        .values()
+        .filter(|op| {
+            matches!(
+                ctx.strings.resolve(op.name),
+                "quantum.init" | "hybrid.encode" | "hybrid.gpu_to_qpu"
+            )
+        })
+        .flat_map(|op| &op.results)
+        .filter(|v| ctx.values.get(**v).is_some_and(|v| ctx.is_qubit_type(v.ty)))
+        .count();
 
+    analysis.noise.circuit_depth = analysis.circuit_depth;
     analysis.estimated_fidelity = analysis.noise.total_fidelity;
     analysis
 }

@@ -1,10 +1,10 @@
-# LIFT : NExt generation of intermediate representation of AI and quantum
+# LIFT — A Unified Intermediate Representation for AI and Quantum Computing
 
-> **Unified intermediate representation for AI and quantum computing.**
+> A Rust compiler framework for representing, verifying and transforming tensor and quantum programs.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-0.4.8-green.svg)](Cargo.toml)
+[![Workspace version](https://img.shields.io/badge/workspace-0.4.8-green.svg)](Cargo.toml)
 [![crates.io](https://img.shields.io/crates/v/lift-core.svg)](https://crates.io/crates/lift-core)
 [![Documentation](https://img.shields.io/docsrs/lift-core)](https://docs.rs/lift-core)
 [![CI](https://github.com/rustnew/Lift/actions/workflows/ci.yml/badge.svg)](https://github.com/rustnew/Lift/actions/workflows/ci.yml)
@@ -32,28 +32,31 @@ but today they live in separate IRs and separate toolchains with no shared
 way to reason about them.
 
 1. **One IR, two worlds** — tensors and qubits share one SSA graph, so
-   optimisation passes can reason across the classical/quantum boundary.
-2. **Noise in the type system** — every quantum gate carries T1/T2,
-   fidelity, and crosstalk metadata, so the compiler accounts for noise at
-   every stage instead of after the fact.
-3. **Linear qubit types** — the no-cloning theorem is enforced at compile
-   time; reusing a qubit is a type error, not a runtime crash.
-4. **Analysis before hardware runs** — FLOPs, peak memory, circuit depth,
-   estimated fidelity, and energy cost are computed statically. Budget
-   violations halt compilation with an actionable error.
-5. **One config file** — a single `.lith` replaces the several
-   configuration files typically scattered across separate frameworks.
+   classical and quantum data dependencies can be represented together.
+2. **Quantum metadata and noise models** — physical qubit types can carry
+   coherence and fidelity information; library models estimate circuit noise
+   and device costs. These are models, not hardware measurements.
+3. **Qubit resource checks** — verification detects repeated consumption
+   and leaked qubits in supported function graphs. General branch-sensitive
+   quantum control flow remains outside the verified subset.
+4. **Analysis before execution** — estimate FLOPs, memory traffic, live
+   tensor storage and circuit costs. Warnings identify incomplete estimates;
+   the optimizer enforces configured static budgets before writing output.
+5. **Configurable pipelines** — `.lith` files select optimisation passes and
+   device settings. Configured budgets are checked by `optimise`; target precision, shots and other metadata are not hardware execution controls.
 
 ## Key Features
 
-- **179 operations** — 110 tensor ops (attention, convolutions, MoE, GNN, quantisation, diffusion), 48 quantum gates (Pauli, Clifford, parametric, IonQ-native), 21 hybrid ops (encoding, gradients, VQC/VQE/QAOA)
+- **179 declared operations** — 110 tensor, 48 quantum and 21 hybrid names. This catalog describes representable operations; it is not a count of executable kernels or complete semantic contracts.
 - **13 optimisation passes** with preset `O0`–`O3` pipelines, explicit-pass override, and per-pass enable/disable
-- **Semantic verification** — SSA, well-formedness, qubit linearity, and operation arity checked against dialect signatures
-- **Hardware-native gate decomposition and real qubit routing** — BFS-based SWAP insertion over device topologies, transpilation to IBM/Rigetti/IonQ/Quantinuum native gate sets
+- **Verification and rollback** — SSA and function boundaries, interner handles, qubit resources, dialect arities and selected tensor shape/type contracts; managed passes restore the context after a failure
+- **Reference quantum transformations** — restricted native gate decomposition (unsupported targets fail) and BFS-based SWAP routing over declared wires; no QPU execution is implied
 - **Non-adjacent gate cancellation, rotation merging, and generic tensor fusion**
 - **Checked CPU LLVM and binary ONNX exports** for a documented tensor subset; experimental OpenQASM formatting
 - **Cost modelling and performance prediction** — roofline analysis, GPU/QPU device profiles, energy/carbon estimation
 - **Programmatic model generation** — a `ModelBuilder` Rust API and a `lift-codegen` binary for defining models in code
+- **Ideal CPU quantum simulation** — a state-vector reference API for up to 20 qubits; IR execution currently supports H, X, Z, RZ and CX gates
+- **Restricted ONNX import** — static FP32 protobuf-JSON graphs containing MatMul, Add and Relu; unsupported graphs fail explicitly
 
 ## Architecture
 
@@ -76,7 +79,7 @@ flowchart LR
     subgraph Dialects["Dialects"]
         TEN["lift-tensor (AI ops)"]
         QUA["lift-quantum (gates, noise)"]
-        HYB["lift-hybrid (fusion)"]
+        HYB["lift-hybrid (hybrid operations)"]
     end
 
     subgraph Optimise["Optimise"]
@@ -98,6 +101,7 @@ flowchart LR
     LIF --> AST
     LITH --> CFG
     CODGEN --> AST
+    CODGEN --> IR
     AST --> IR
     IR --> TEN & QUA & HYB
     IR --> OPT
@@ -116,19 +120,22 @@ Full architecture and the crate dependency graph: [docs/LIFT_design.md](docs/LIF
 
 ### Crates
 
-All 13 are published to [crates.io](https://crates.io) and versioned together.
+The workspace contains 15 crates: the 13 library/tool packages below, plus the
+repository-only `lift-tests` and `lift-demo` packages. Published crates and
+documentation may lag the implementation on `main`; use the source checkout
+for the behavior described here.
 
 | Crate | Description |
 |-------|-------------|
 | [`lift-core`](https://crates.io/crates/lift-core) | SSA IR, type system, verifier, printer, pass manager, `ModelBuilder` |
 | [`lift-ast`](https://crates.io/crates/lift-ast) | Lexer, parser, IR builder for `.lif` source files |
-| [`lift-tensor`](https://crates.io/crates/lift-tensor) | 110 tensor operations with shape inference and FLOP counting |
+| [`lift-tensor`](https://crates.io/crates/lift-tensor) | Tensor operation catalog, selected shape/type contracts and static cost formulas |
 | [`lift-quantum`](https://crates.io/crates/lift-quantum) | 48 quantum gates, hardware providers, topology, noise, QEC |
 | [`lift-hybrid`](https://crates.io/crates/lift-hybrid) | 21 hybrid ops — encoding, gradients, variational algorithms |
 | [`lift-opt`](https://crates.io/crates/lift-opt) | 13 optimisation passes (classical, quantum, AI-specific) |
 | [`lift-sim`](https://crates.io/crates/lift-sim) | Cost models, energy estimation, reactive budgets |
 | [`lift-predict`](https://crates.io/crates/lift-predict) | Roofline-based performance prediction |
-| [`lift-import`](https://crates.io/crates/lift-import) | ONNX, PyTorch FX, OpenQASM 3.0 importers |
+| [`lift-import`](https://crates.io/crates/lift-import) | Restricted ONNX protobuf-JSON importer; PyTorch FX and OpenQASM import are unimplemented |
 | [`lift-export`](https://crates.io/crates/lift-export) | LLVM IR, ONNX, OpenQASM 3.0 exporters |
 | [`lift-config`](https://crates.io/crates/lift-config) | `.lith` configuration file parser |
 | [`lift-cli`](https://crates.io/crates/lift-cli) | Command-line interface (installs as `lift`) |
@@ -138,59 +145,84 @@ Docs for any crate: `https://docs.rs/<crate-name>`.
 
 ## Quick Start
 
-**Requires Rust 1.80+** ([rustup](https://rustup.rs/)).
+**Requires Rust 1.80+** ([rustup](https://rustup.rs/)). Rust 1.80.1 and stable
+are checked in CI. Run the commands below from the repository root; they use
+the tracked lockfile and the current source implementation.
 
 ```bash
-cargo install lift-cli   # installs the `lift` binary
+git clone https://github.com/rustnew/Lift.git
+cd Lift
+cargo build --release --locked -p lift-cli
 ```
 
 ```bash
-lift verify examples/phi3_mini.lif
-lift analyse examples/phi3_mini.lif
-lift optimise examples/phi3_mini.lif --config examples/phi3_optimize.lith
-lift predict examples/phi3_mini.lif --device h100 --energy --allow-incomplete
-lift predict examples/quantum_bell.lif --quantum superconducting
-lift export examples/tensor_mlp.lif --backend onnx --output model.onnx
+cargo run --release --locked -p lift-cli -- verify examples/tensor_mlp.lif
+cargo run --release --locked -p lift-cli -- analyse examples/tensor_mlp.lif --format json
+cargo run --release --locked -p lift-cli -- optimise examples/tensor_mlp.lif --output optimized.lif
+cargo run --release --locked -p lift-cli -- export optimized.lif --backend onnx --output model.onnx
+cargo run --release --locked -p lift-cli -- predict examples/phi3_mini.lif --device h100 --energy --allow-incomplete
+cargo run --release --locked -p lift-cli -- predict examples/quantum_bell.lif --quantum superconducting
 ```
 
-Building from source instead: `git clone` this repo, then `cargo build
---release` and substitute `cargo run --release -p lift-cli --` for `lift`
-above.
+The executable is `target/release/lift` (`target/release/lift.exe` on Windows).
+`cargo install lift-cli --locked` installs a published release; it may not contain
+the changes described for `main`. `--allow-incomplete` acknowledges that a static
+prediction is partial; it does not make the estimate hardware-validated.
 
 ### As a library
 
+To use the implementation described here from another Rust project, pin the
+merged implementation revision. Update the pin deliberately when upgrading.
+
 ```toml
 [dependencies]
-lift-core    = "0.4.8"
-lift-ast     = "0.4.8"
-lift-opt     = "0.4.8"
-lift-export  = "0.4.8"
+lift-core   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-ast    = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-tensor = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-opt    = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-export = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
 ```
 
 ```rust
-use lift_ast::{Lexer, Parser, IrBuilder};
-use lift_core::{Context, verifier, pass::PassManager};
+use lift_ast::{parse_source, IrBuilder};
+use lift_core::{Context, DialectRegistry, PassManager, PassResult, verifier};
 
-let source = std::fs::read_to_string("model.lif").unwrap();
-let tokens = Lexer::new(&source).tokenize().to_vec();
-let program = Parser::new(tokens).parse().unwrap();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = r#"module @demo {
+        func @forward(%x: tensor<4xf32>) -> tensor<4xf32> {
+            %y = "tensor.relu"(%x) : (tensor<4xf32>) -> tensor<4xf32>
+            return %y
+        }
+    }"#;
+    let program = parse_source(source).map_err(|e| format!("{e:?}"))?;
+    let mut ctx = Context::new();
+    IrBuilder::new().build_program(&mut ctx, &program)?;
 
-let mut ctx = Context::new();
-IrBuilder::new().build_program(&mut ctx, &program).unwrap();
-verifier::verify(&ctx).unwrap();
+    let mut registry = DialectRegistry::new();
+    lift_core::dialect::register_builtin_dialects(&mut registry);
+    lift_tensor::dialect::register_tensor_dialect(&mut registry);
+    verifier::verify_with_dialects(&ctx, &registry).map_err(|e| format!("{e:?}"))?;
 
-let mut pm = PassManager::new();
-pm.add_pass(Box::new(lift_opt::Canonicalize));
-pm.add_pass(Box::new(lift_opt::TensorFusion));
-// ... 13 passes total — see docs/LIFT_Guide.md for the full pipeline
-pm.run_all(&mut ctx);
+    let mut pm = PassManager::new();
+    pm.add_pass(Box::new(lift_opt::Canonicalize));
+    for (name, result) in pm.run_all_with_dialects(&mut ctx, &registry) {
+        match result {
+            PassResult::Error(message) => return Err(format!("{name}: {message}").into()),
+            PassResult::RolledBack => return Err(format!("{name} rolled back").into()),
+            _ => {}
+        }
+    }
 
-let onnx = lift_export::OnnxExporter::new().export(&ctx).unwrap();
+    let model = lift_export::OnnxExporter::new().export_binary(&ctx)?;
+    std::fs::write("model.onnx", model)?;
+    Ok(())
+}
 ```
 
 Defining models programmatically instead of writing `.lif` by hand: see
 `ModelBuilder` in [docs/LIFT_Guide.md](docs/LIFT_Guide.md) or run `cargo run
---bin lift-codegen` for a working end-to-end example.
+--locked --bin lift-codegen` for a model-generation example. This command writes
+generated files in `examples/` and reports unsupported backend exports explicitly.
 
 ## Export Backends
 
@@ -223,10 +255,24 @@ programmatically generated ones (`cargo run --bin lift-codegen`). Validate
 the full pipeline end-to-end:
 
 ```bash
-bash examples/validate_all.sh   # 84 smoke/capability checks
-python -m pip install -r tests/backend-requirements.txt
-python scripts/validate_backends.py   # numerical LLVM/ONNX execution checks
+cargo build --workspace --locked
+cargo test --workspace --locked       # 618 Rust tests
+bash examples/validate_all.sh         # 85 smoke/capability checks
 ```
+
+For numerical backend checks, use Linux with Clang, the GNU linker and Python
+3.12. The tests compile the shipped CPU runtime and compare results with NumPy;
+ONNX models also pass through the official checker and ONNX Runtime.
+
+```bash
+python3.12 -m venv /tmp/lift-backend-venv
+/tmp/lift-backend-venv/bin/python -m pip install -r tests/backend-requirements.txt
+/tmp/lift-backend-venv/bin/python scripts/validate_backends.py   # 14 methods, 40 primitive/dtype subcases
+```
+
+Rust CI covers Linux, Windows and macOS, plus Rust 1.80.1 on Linux. Backend
+execution checks run on Linux. These checks do not qualify every operation,
+provider or production workload; see [the verification boundaries](docs/PRODUCTION-SUBSET.md).
 
 ## Documentation
 
@@ -236,6 +282,8 @@ python scripts/validate_backends.py   # numerical LLVM/ONNX execution checks
 - [LIFT_design.md](docs/LIFT_design.md) — architecture and design
 - [DIALECTS.md](docs/DIALECTS.md) — full dialect reference (tensor, quantum, hybrid)
 - [CAPABILITIES.md](docs/CAPABILITIES.md) — honest capabilities, limits, and roadmap
+- [PRODUCTION-SUBSET.md](docs/PRODUCTION-SUBSET.md) — executable subset, C ABI and verification evidence
+- [STABILITY-AUDIT.md](docs/STABILITY-AUDIT.md) — initial premortem and failure scenarios
 - [STRATEGY.md](docs/STRATEGY.md) — who uses LIFT and why
 - [CHANGELOG.md](CHANGELOG.md) — version history
 
@@ -252,22 +300,24 @@ report a vulnerability.
 flowchart LR
     V3["v0.3 — IR, dialects, export"]
     V4["v0.4 — O0-O3 pipeline, 13 passes, crates.io"]
-    V5["v0.5 — simulator, real backends, importers"]
+    V5["Next — broader execution and interoperability"]
     V6["v0.6 — autodiff, Python bindings, v1.0"]
     V3 --> V4 --> V5 --> V6
 ```
 
-**v0.4 (current)** — optimisation pipeline with `O0`–`O3` levels, semantic
-verification, 13 passes, all crates on crates.io.
+**Implemented on `main` (workspace version 0.4.8)** — `O0`–`O3` pipelines,
+managed-pass rollback, selected semantic contracts, limited CPU quantum
+simulation, checked CPU LLVM/binary ONNX exports, and restricted ONNX JSON import.
 
-**v0.5 (next)** — state-vector quantum simulator, tensor interpreter, real
-LLVM lowering with cuBLAS/cuDNN calls, functional ONNX/PyTorch FX/OpenQASM
-importers, SABRE-style dynamic qubit re-placement.
+**Next** — broader tensor execution and operator contracts, tuned CPU/GPU
+lowering, binary ONNX/PyTorch FX/OpenQASM import, general control-flow analysis,
+SABRE-style placement and representative production workload qualification.
 
 **v0.6** — automatic differentiation, PyO3 Python bindings, multi-file
 support, v1.0 release.
 
-Details: [docs/ROADMAP-v0.5.md](docs/ROADMAP-v0.5.md).
+The [original v0.5 plan](docs/ROADMAP-v0.5.md) provides background;
+[CAPABILITIES.md](docs/CAPABILITIES.md) records the current implementation status.
 
 ## License
 

@@ -96,14 +96,46 @@ pub struct KrausChannel {
 
 impl KrausChannel {
     /// Create a new Kraus channel from a set of operators.
-    /// Returns None if the operators are empty or have inconsistent dimensions.
+    /// Reject empty, malformed, non-finite or non-trace-preserving operators.
     pub fn new(operators: Vec<ComplexMatrix>) -> Option<Self> {
         if operators.is_empty() {
             return None;
         }
         let dim = operators[0].rows;
-        if operators.iter().any(|op| op.rows != dim || op.cols != dim) {
+        let elements = dim.checked_mul(dim)?;
+        if dim == 0
+            || operators.iter().any(|op| {
+                op.rows != dim
+                    || op.cols != dim
+                    || op.data.len() != elements
+                    || op
+                        .data
+                        .iter()
+                        .any(|&(r, i)| !r.is_finite() || !i.is_finite())
+            })
+        {
             return None;
+        }
+        let mut completeness = ComplexMatrix::new(dim, dim);
+        for op in &operators {
+            let product = op.dagger().mul(op)?;
+            for (sum, element) in completeness.data.iter_mut().zip(product.data) {
+                sum.0 += element.0;
+                sum.1 += element.1;
+            }
+        }
+        for r in 0..dim {
+            for c in 0..dim {
+                let (re, im) = completeness.get(r, c);
+                let expected = if r == c { 1.0 } else { 0.0 };
+                if !re.is_finite()
+                    || !im.is_finite()
+                    || (re - expected).abs() > 1e-9
+                    || im.abs() > 1e-9
+                {
+                    return None;
+                }
+            }
         }
         Some(Self {
             operators,
@@ -113,6 +145,11 @@ impl KrausChannel {
 
     /// Compose two channels: apply `self` first, then `other`.
     pub fn compose(&self, other: &KrausChannel) -> Option<KrausChannel> {
+        if Self::new(self.operators.clone())?.dimension != self.dimension
+            || Self::new(other.operators.clone())?.dimension != other.dimension
+        {
+            return None;
+        }
         if self.dimension != other.dimension {
             return None;
         }
@@ -130,57 +167,71 @@ impl KrausChannel {
     /// Average gate fidelity of this channel relative to identity.
     /// F_avg = (d * F_e + 1) / (d + 1), where F_e = entanglement fidelity.
     pub fn average_gate_fidelity(&self) -> f64 {
-        let d = self.dimension as f64;
-        let identity = ComplexMatrix::identity(self.dimension);
-        let mut f_e = 0.0;
-        for k in &self.operators {
-            if let Some(prod) = identity.dagger().mul(k) {
-                if let Some(tr) = prod.trace() {
-                    f_e += tr.0 * tr.0 + tr.1 * tr.1; // |Tr(K_i)|^2
-                }
-            }
+        if Self::new(self.operators.clone()).map_or(true, |c| c.dimension != self.dimension) {
+            return f64::NAN;
         }
-        f_e /= d * d;
+        let d = self.dimension as f64;
+        let f_e: f64 = self
+            .operators
+            .iter()
+            .filter_map(ComplexMatrix::trace)
+            .map(|(r, i)| r * r + i * i)
+            .sum::<f64>()
+            / (d * d);
         (d * f_e + 1.0) / (d + 1.0)
     }
 
-    /// Depolarising channel: ρ → (1-p)*ρ + (p/d)*I
+    /// Depolarizing channel: rho -> (1-p) rho + p I/d, for one to four qubits.
+    /// Panics for invalid parameters. Use `try_depolarizing` for fallible input.
     pub fn depolarizing(p: f64, n_qubits: u32) -> Self {
-        let d = 1usize << n_qubits;
-        let sqrt_main = (1.0 - p).sqrt();
-        let mut main = ComplexMatrix::identity(d);
-        for i in 0..d {
-            main.set(i, i, (sqrt_main, 0.0));
-        }
+        Self::try_depolarizing(p, n_qubits).expect("invalid depolarizing channel parameters")
+    }
 
-        let sqrt_dep = (p / (d * d) as f64).sqrt();
-        let mut ops = vec![main];
-        // For a single qubit, use Pauli operators
-        if n_qubits == 1 {
-            // sigma_x
-            let mut sx = ComplexMatrix::new(2, 2);
-            sx.set(0, 1, (sqrt_dep, 0.0));
-            sx.set(1, 0, (sqrt_dep, 0.0));
-            ops.push(sx);
-            // sigma_y
-            let mut sy = ComplexMatrix::new(2, 2);
-            sy.set(0, 1, (0.0, -sqrt_dep));
-            sy.set(1, 0, (0.0, sqrt_dep));
-            ops.push(sy);
-            // sigma_z
-            let mut sz = ComplexMatrix::new(2, 2);
-            sz.set(0, 0, (sqrt_dep, 0.0));
-            sz.set(1, 1, (-sqrt_dep, 0.0));
-            ops.push(sz);
+    /// Checked construction. The explicit Pauli basis is capped at four qubits
+    /// to bound its exponential storage (4^n matrices of dimension 2^n).
+    pub fn try_depolarizing(p: f64, n_qubits: u32) -> Result<Self, String> {
+        if !p.is_finite() || !(0.0..=1.0).contains(&p) || !(1..=4).contains(&n_qubits) {
+            return Err("depolarizing requires finite p in [0,1] and 1..=4 qubits".into());
         }
-        Self {
-            operators: ops,
-            dimension: d,
+        let d = 1usize << n_qubits;
+        let mut operators = Vec::with_capacity(d * d);
+        for pauli in 0..d * d {
+            let scale = if pauli == 0 {
+                (1.0 - p + p / (d * d) as f64).sqrt()
+            } else {
+                (p / (d * d) as f64).sqrt()
+            };
+            let mut matrix = ComplexMatrix::new(d, d);
+            for col in 0..d {
+                let mut row = col;
+                let mut phase = (scale, 0.0);
+                for q in 0..n_qubits {
+                    let digit = (pauli >> (2 * q)) & 3;
+                    let bit = (col >> q) & 1;
+                    match digit {
+                        1 => row ^= 1 << q,
+                        2 => {
+                            row ^= 1 << q;
+                            let sign = if bit == 0 { 1.0 } else { -1.0 };
+                            phase = (-sign * phase.1, sign * phase.0);
+                        }
+                        3 if bit == 1 => phase = (-phase.0, -phase.1),
+                        _ => {}
+                    }
+                }
+                matrix.set(row, col, phase);
+            }
+            operators.push(matrix);
         }
+        Self::new(operators).ok_or_else(|| "invalid generated depolarizing channel".into())
     }
 
     /// Amplitude damping channel (T1 process): γ = 1 - e^(-t/T1)
     pub fn amplitude_damping(gamma: f64) -> Self {
+        assert!(
+            gamma.is_finite() && (0.0..=1.0).contains(&gamma),
+            "invalid damping probability"
+        );
         let mut k0 = ComplexMatrix::new(2, 2);
         k0.set(0, 0, (1.0, 0.0));
         k0.set(1, 1, ((1.0 - gamma).sqrt(), 0.0));
@@ -196,6 +247,10 @@ impl KrausChannel {
 
     /// Phase damping channel (T2 dephasing): λ = 1 - e^(-t/T_φ)
     pub fn phase_damping(lambda: f64) -> Self {
+        assert!(
+            lambda.is_finite() && (0.0..=1.0).contains(&lambda),
+            "invalid damping probability"
+        );
         let mut k0 = ComplexMatrix::new(2, 2);
         k0.set(0, 0, (1.0, 0.0));
         k0.set(1, 1, ((1.0 - lambda).sqrt(), 0.0));
@@ -211,6 +266,13 @@ impl KrausChannel {
 
     /// Pauli channel: ρ → (1-px-py-pz)*ρ + px*X*ρ*X + py*Y*ρ*Y + pz*Z*ρ*Z
     pub fn pauli(px: f64, py: f64, pz: f64) -> Self {
+        assert!(
+            [px, py, pz]
+                .iter()
+                .all(|p| p.is_finite() && (0.0..=1.0).contains(p))
+                && px + py + pz <= 1.0,
+            "invalid Pauli probabilities"
+        );
         let p_id = 1.0 - px - py - pz;
         let mut k_id = ComplexMatrix::identity(2);
         for i in 0..2 {

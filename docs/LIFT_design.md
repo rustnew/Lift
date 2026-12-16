@@ -1,3 +1,8 @@
+> Current implementation boundaries: [CAPABILITIES.md](CAPABILITIES.md),
+> [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md) and
+> [QUANTUM-STABILIZATION.md](QUANTUM-STABILIZATION.md). This architecture
+> document describes both implemented IR facilities and future execution goals.
+
 <div align="center">
 
 <img width="1262" height="602" alt="LIFT Framework" src="https://github.com/user-attachments/assets/3880ecec-ff3f-4b44-b256-c3a9f07ee813" />
@@ -12,9 +17,9 @@ The first Intermediate Representation built natively for both AI and Quantum Com
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](../LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://rustlang.org)
-[![Tests](https://img.shields.io/badge/Tests-541%20passed-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.4.8-blue.svg)]()
-[![Status](https://img.shields.io/badge/Status-Research%20Alpha-gold.svg)]()
+[![CI](https://github.com/rustnew/Lift/actions/workflows/ci.yml/badge.svg)](https://github.com/rustnew/Lift/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/badge/Version-0.4.8-blue.svg)](CAPABILITIES.md)
+[![Status](https://img.shields.io/badge/Status-Research%20Alpha-gold.svg)](CAPABILITIES.md)
 
 </div>
 
@@ -27,16 +32,17 @@ LIFT is a **unified compiler infrastructure** that treats AI computation (tensor
 That target is a work in progress, not today's state — see
 [docs/CAPABILITIES.md](CAPABILITIES.md) for an honest, source-verified
 breakdown of what's real versus planned for each of the four stages.
-**Predict** and **Optimise** are solid; **Simulate** is static analysis only
-(no real execution yet); **Compile** produces text output, not executable
-code, for any target.
+Analysis and prediction use static models. The ideal quantum simulator executes
+a limited gate subset on CPU. LLVM and ONNX have documented executable CPU
+tensor subsets; GPU/QPU execution and the remaining catalog are experimental or
+unimplemented. A successful parse or export is not general execution support.
 
 ```
  .lif source ──► LIFT-CORE (SSA IR) ──► SIMULATE ──► PREDICT ──► OPTIMISE ──► COMPILE
                       │                    (static)                              │
           ┌───────────┼───────────┐                                 ┌────────────┼────────────┐
      LIFT-TENSOR  LIFT-QUANTUM  LIFT-HYBRID                   OpenQASM 3   LLVM IR text   ONNX
-     110 tensor   48 gates     21 hybrid                     (48/48 gates)  (skeleton)  (opset 21)
+     110 tensor   48 gates     21 hybrid                     (subset)       (CPU)       (subset)
      operations   Kraus/QEC     VQC/VQE ops                                              CUDA PTX (planned)
 ```
 
@@ -44,28 +50,17 @@ code, for any target.
 
 ## Why LIFT?
 
-No existing IR handles both AI and quantum in a single representation.
+LIFT explores a shared representation for tensor and quantum programs. Evaluate
+it against an actual workload and the supported execution boundaries; this
+project does not establish superiority over other compiler frameworks.
 
-| Capability | MLIR | ONNX | OpenQASM | Qiskit | **LIFT** |
-|---|:---:|:---:|:---:|:---:|:---:|
-| AI tensor operations | Y | Y | - | - | **Y** |
-| Quantum gate operations | - | - | Y | Y | **Y** |
-| Unified AI + Quantum IR | - | - | - | ~ | **Y** |
-| Noise as type-level attribute | - | - | - | - | **Y** |
-| Linear qubit types (no-cloning) | - | - | - | - | **Y** |
-| Budget enforcement before compile | - | - | - | - | **Y** |
-| Single config for entire pipeline | - | - | - | - | **Y** |
-| Performance prediction engine | - | - | - | - | **Y** |
-
-**Key:** Y = implemented, ~ = partial, - = not supported
-
-### What makes LIFT unique
+### Design goals and current scope
 
 1. **One IR for AI + Quantum** -- Both are equal citizens in the same SSA graph. Joint optimisation across classical and quantum operations.
-2. **Noise in the type system** -- Every quantum gate carries T1/T2, fidelity, crosstalk metadata. The compiler reasons about noise at every stage.
-3. **Linear qubit types** -- The no-cloning theorem enforced at compile time. Double-use of a qubit is a type error, not a runtime crash.
-4. **Simulation-first compilation** -- FLOP count, peak memory, circuit depth, expected fidelity, energy cost -- all computed *before* hardware runs. Budget violations halt compilation with actionable suggestions.
-5. **One config language** -- The `.lith` file replaces 6-8 separate configuration files across frameworks.
+2. **Noise in the type system** -- Physical qubit types can carry T1/T2 and fidelity metadata. Analysis uses explicit static noise assumptions; it is not a device-calibrated noisy simulator.
+3. **Linear qubit types** -- Resource checks reject duplicate consumption and leaked qubits in supported function graphs; general branch-sensitive quantum control flow is not supported.
+4. **Simulation-first compilation** -- FLOP count, peak memory, circuit depth, expected fidelity, energy cost -- all computed *before* hardware runs. The CLI optimization path checks configured static budgets before writing output; incomplete estimates fail closed. These limits do not measure runtime hardware usage.
+5. **One config language** -- The `.lith` file selects passes and static budgets. Hardware-related metadata does not supply an execution runtime.
 
 ---
 
@@ -77,7 +72,7 @@ No existing IR handles both AI and quantum in a single representation.
   DIALECTS    LIFT-CORE  |  LIFT-TENSOR  |  LIFT-QUANTUM  |  LIFT-HYBRID
   ANALYSIS    Shape inference  |  FLOP count  |  Noise sim  |  Energy model  |  Roofline
   PASSES      TensorFusion  FlashAttention  GateCancellation  RotationMerge  LayoutMapping  CSE ...
-  BACKENDS    OpenQASM 3 (48/48 gates)  |  LLVM IR (skeleton)  |  ONNX (opset 21)  |  CUDA PTX, XLA (planned)
+  BACKENDS    OpenQASM 3 (experimental subset) | LLVM IR (CPU subset) | ONNX (checked subset)  |  CUDA PTX, XLA (planned)
   HARDWARE    H100 / A100 / MI300  |  IBM Kyoto / Rigetti / IonQ  |  TPU
 ```
 
@@ -112,7 +107,7 @@ git clone https://github.com/rustnew/Lift.git
 cd Lift
 cargo build --release
 
-# Run tests (541 tests)
+# Run tests (workspace tests)
 cargo test --workspace
 
 # Install the `lift` CLI on your PATH (or use `cargo run -p lift-cli --` instead)
@@ -211,21 +206,21 @@ All 13 passes are reachable from the CLI and from `.lith`'s `[optimisation] pass
 
 | Component | Status | Coverage |
 |-----------|--------|----------|
-| `lift-core` | Stable | SSA IR, types, verifier, printer, pass manager |
-| `lift-ast` | Stable | Full lexer, parser, AST, IR builder |
-| `lift-tensor` | Stable | 110 operations, shape inference, FLOP counting |
-| `lift-quantum` | Stable | 48 gates, noise models, Kraus channels, QEC codes, topology |
-| `lift-hybrid` | Stable | 21 operations, gradient methods, encoding strategies |
-| `lift-sim` | Stable | Cost models, energy model, quantum simulation, budget tracking |
-| `lift-predict` | Stable | Roofline model, budget enforcement |
-| `lift-opt` | Stable | 13 optimisation passes |
+| `lift-core` | Experimental; see capability boundaries | SSA IR, types, verifier, printer, pass manager |
+| `lift-ast` | Experimental; see capability boundaries | Full lexer, parser, AST, IR builder |
+| `lift-tensor` | Experimental; see capability boundaries | 110 operations, shape inference, FLOP counting |
+| `lift-quantum` | Experimental; see capability boundaries | 48 gates, noise models, Kraus channels, QEC codes, topology |
+| `lift-hybrid` | Experimental; see capability boundaries | 21 operations, gradient methods, encoding strategies |
+| `lift-sim` | Experimental; see capability boundaries | Cost models, energy model, quantum simulation, budget tracking |
+| `lift-predict` | Experimental; see capability boundaries | Roofline model, budget enforcement |
+| `lift-opt` | Experimental; see capability boundaries | 13 optimisation passes |
 | `lift-import` | Skeleton | ONNX/PyTorch FX/OpenQASM 3 importers parse the source format but don't yet convert nodes into LIFT ops |
-| `lift-export` | Active | ONNX (opset 21) is operational; OpenQASM covers all 48 gates (46 as real instructions, 2 as comments); LLVM IR is a text skeleton (ops as comments) |
-| `lift-config` | Stable | `.lith` parser and types |
-| `lift-cli` | Stable | verify, analyse, print, optimise, predict, export |
-| `lift-codegen` | Stable | programmatic model generation, multi-format export |
+| `lift-export` | Active | CPU LLVM and ONNX have checked executable subsets; OpenQASM exports supported standard instructions and rejects unsupported semantics |
+| `lift-config` | Experimental; see capability boundaries | `.lith` parser and types |
+| `lift-cli` | Experimental; see capability boundaries | verify, analyse, print, optimise, predict, export |
+| `lift-codegen` | Experimental; see capability boundaries | programmatic model generation, multi-format export |
 
-**Test suite:** 541 tests, 100% pass rate across 14 crates.
+**Test suite:** workspace tests, 100% pass rate across 15 workspace members.
 
 ---
 
@@ -233,7 +228,7 @@ All 13 passes are reachable from the CLI and from `.lith`'s `[optimisation] pass
 
 | Phase | Target | Milestone |
 |-------|--------|-----------|
-| Core IR + Dialects | Done | SSA IR, tensor/quantum/hybrid dialects complete |
+| Core IR + Dialects | Done | SSA IR and declared tensor/quantum/hybrid catalogs; semantic coverage varies |
 | Optimisation Passes | Done | 13 passes implemented and tested |
 | Analysis Engine | Done | Cost models, energy, noise simulation |
 | Functional Import/Export | Planned (v0.5) | Real ONNX/PyTorch FX/OpenQASM import; full 50+-gate OpenQASM export |

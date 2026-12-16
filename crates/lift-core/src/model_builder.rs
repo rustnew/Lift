@@ -92,8 +92,7 @@ pub fn tensor_1d(n: usize, dtype: DataType) -> ModelType {
 struct OpDef {
     op_name: String,
     inputs: Vec<String>,
-    result_name: String,
-    result_type: ModelType,
+    results: Vec<(String, ModelType)>,
     attrs: Vec<(String, Attribute)>,
 }
 
@@ -103,7 +102,7 @@ pub struct FunctionBuilder {
     name: String,
     params: Vec<(String, ModelType)>,
     ops: Vec<OpDef>,
-    return_name: Option<String>,
+    return_names: Option<Vec<String>>,
     dialect: String,
 }
 
@@ -113,7 +112,7 @@ impl FunctionBuilder {
             name: name.to_string(),
             params: Vec::new(),
             ops: Vec::new(),
-            return_name: None,
+            return_names: None,
             dialect: "tensor".to_string(),
         }
     }
@@ -135,8 +134,7 @@ impl FunctionBuilder {
         self.ops.push(OpDef {
             op_name: op_name.to_string(),
             inputs: inputs.iter().map(|s| s.to_string()).collect(),
-            result_name: result.to_string(),
-            result_type,
+            results: vec![(result.to_string(), result_type)],
             attrs: Vec::new(),
         });
         self
@@ -154,16 +152,45 @@ impl FunctionBuilder {
         self.ops.push(OpDef {
             op_name: op_name.to_string(),
             inputs: inputs.iter().map(|s| s.to_string()).collect(),
-            result_name: result.to_string(),
-            result_type,
+            results: vec![(result.to_string(), result_type)],
             attrs: attrs.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
         });
         self
     }
 
+    /// Add an operation with multiple results (for example both CX wires).
+    pub fn op_multi(
+        mut self,
+        op_name: &str,
+        inputs: &[&str],
+        results: Vec<(&str, ModelType)>,
+    ) -> Self {
+        self.ops.push(OpDef {
+            op_name: op_name.into(),
+            inputs: inputs.iter().map(|s| s.to_string()).collect(),
+            results: results.into_iter().map(|(n, t)| (n.into(), t)).collect(),
+            attrs: Vec::new(),
+        });
+        self
+    }
+
+    /// Set all returned values in declaration order.
+    pub fn returns_many(mut self, names: &[&str]) -> Self {
+        self.return_names = Some(names.iter().map(|n| n.to_string()).collect());
+        self
+    }
+
+    fn value_type(&self, name: &str) -> Option<&ModelType> {
+        self.params
+            .iter()
+            .chain(self.ops.iter().flat_map(|op| &op.results))
+            .find(|(n, _)| n == name)
+            .map(|(_, ty)| ty)
+    }
+
     /// Set the return value.
     pub fn returns(mut self, name: &str) -> Self {
-        self.return_name = Some(name.to_string());
+        self.return_names = Some(vec![name.to_string()]);
         self
     }
 
@@ -244,82 +271,88 @@ impl ModelBuilder {
     }
 
     fn emit_function_source(&self, fb: &FunctionBuilder, ctx: &Context) -> String {
-        let mut out = String::new();
-
-        // func @name(%p0: type, %p1: type) -> ret_type {
-        out.push_str(&format!("    func @{}(", fb.name));
-        for (i, (pname, pty)) in fb.params.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
+        let types = |types: Vec<String>| {
+            if types.len() == 1 {
+                types[0].clone()
+            } else {
+                format!("({})", types.join(", "))
             }
-            out.push_str(&format!("%{}: {}", pname, format_model_type(pty)));
+        };
+        let params = fb
+            .params
+            .iter()
+            .map(|(name, ty)| format!("%{name}: {}", format_model_type(ty)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut out = format!("    func @{}({params})", fb.name);
+        if let Some(returns) = &fb.return_names {
+            let returns = returns
+                .iter()
+                .filter_map(|name| fb.value_type(name))
+                .map(format_model_type)
+                .collect();
+            out.push_str(&format!(" -> {}", types(returns)));
         }
-        out.push(')');
-
-        // Return type
-        if let Some(ref ret_name) = fb.return_name {
-            if let Some(op) = fb.ops.iter().find(|o| o.result_name == *ret_name) {
-                out.push_str(&format!(" -> {}", format_model_type(&op.result_type)));
-            } else if let Some((_, ty)) = fb.params.iter().find(|(n, _)| n == ret_name) {
-                out.push_str(&format!(" -> {}", format_model_type(ty)));
-            }
-        }
-
         out.push_str(" {\n");
-
-        // Operations
-        for op_def in &fb.ops {
-            let inputs: String = op_def
+        for op in &fb.ops {
+            let inputs = op
                 .inputs
                 .iter()
-                .map(|n| format!("%{}", n))
+                .map(|name| format!("%{name}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-
-            let input_types: String = op_def
+            let input_types = op
                 .inputs
                 .iter()
-                .filter_map(|n| {
-                    // Look up type: first in params, then in previous op results
-                    if let Some((_, ty)) = fb.params.iter().find(|(pn, _)| pn == n) {
-                        Some(format_model_type(ty))
-                    } else {
-                        fb.ops
-                            .iter()
-                            .find(|o| o.result_name == *n)
-                            .map(|prev_op| format_model_type(&prev_op.result_type))
-                    }
-                })
+                .filter_map(|name| fb.value_type(name))
+                .map(format_model_type)
                 .collect::<Vec<_>>()
                 .join(", ");
-
-            let result_type = format_model_type(&op_def.result_type);
-            let attrs = if op_def.attrs.is_empty() {
+            let names = op
+                .results
+                .iter()
+                .map(|(name, _)| format!("%{name}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let assignment = if names.is_empty() {
+                String::new()
+            } else {
+                format!("{names} = ")
+            };
+            let result_types = types(
+                op.results
+                    .iter()
+                    .map(|(_, ty)| format_model_type(ty))
+                    .collect(),
+            );
+            let attrs = if op.attrs.is_empty() {
                 String::new()
             } else {
                 let printer = crate::printer::Printer::new(ctx);
                 format!(
                     " {{{}}}",
-                    op_def
-                        .attrs
+                    op.attrs
                         .iter()
                         .map(|(key, value)| format!("{key} = {}", printer.format_attr(value)))
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
             };
-
             out.push_str(&format!(
-                "        %{} = \"{}\"({}){} : ({}) -> {}\n",
-                op_def.result_name, op_def.op_name, inputs, attrs, input_types, result_type
+                "        {assignment}\"{}\"({inputs}){attrs} : ({input_types}) -> {result_types}\n",
+                op.op_name
             ));
         }
-
-        // Return
-        if let Some(ref ret_name) = fb.return_name {
-            out.push_str(&format!("        return %{}\n", ret_name));
+        if let Some(returns) = &fb.return_names {
+            out.push_str(&format!(
+                "        return {}\n",
+                returns
+                    .iter()
+                    .map(|name| format!("%{name}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
-
         out.push_str("    }\n");
         out
     }
@@ -334,19 +367,13 @@ impl ModelBuilder {
             .map(|(_, ty)| self.resolve_model_type(ctx, ty))
             .collect();
 
-        // Determine return type
-        let return_types = if let Some(ref ret_name) = fb.return_name {
-            // Find the op that produces the return value
-            if let Some(op) = fb.ops.iter().find(|o| o.result_name == *ret_name) {
-                vec![self.resolve_model_type(ctx, &op.result_type)]
-            } else if let Some((_, ty)) = fb.params.iter().find(|(n, _)| n == ret_name) {
-                vec![self.resolve_model_type(ctx, ty)]
-            } else {
-                vec![]
-            }
-        } else {
-            vec![]
-        };
+        let return_types = fb
+            .return_names
+            .iter()
+            .flatten()
+            .filter_map(|name| fb.value_type(name))
+            .map(|ty| self.resolve_model_type(ctx, ty))
+            .collect();
 
         let mut func_data = FunctionData::new(name_id, param_types.clone(), return_types);
 
@@ -370,7 +397,11 @@ impl ModelBuilder {
                 .filter_map(|name| name_map.get(name).copied())
                 .collect();
 
-            let result_ty = self.resolve_model_type(ctx, &op_def.result_type);
+            let result_types = op_def
+                .results
+                .iter()
+                .map(|(_, ty)| self.resolve_model_type(ctx, ty))
+                .collect();
 
             let (dialect, _) = op_def
                 .op_name
@@ -386,30 +417,31 @@ impl ModelBuilder {
                 &op_def.op_name,
                 dialect,
                 inputs,
-                vec![result_ty],
+                result_types,
                 attrs,
                 Location::unknown(),
             );
             ctx.add_op_to_block(block, op_key);
 
-            if !results.is_empty() {
-                name_map.insert(op_def.result_name.clone(), results[0]);
+            for ((name, _), value) in op_def.results.iter().zip(results) {
+                name_map.insert(name.clone(), value);
             }
         }
 
-        // Add return operation
-        if let Some(ref ret_name) = fb.return_name {
-            if let Some(&ret_val) = name_map.get(ret_name) {
-                let (ret_op, _) = ctx.create_op(
-                    "core.return",
-                    "core",
-                    vec![ret_val],
-                    vec![],
-                    Attributes::new(),
-                    Location::unknown(),
-                );
-                ctx.add_op_to_block(block, ret_op);
-            }
+        if let Some(returns) = &fb.return_names {
+            let inputs = returns
+                .iter()
+                .filter_map(|name| name_map.get(name).copied())
+                .collect();
+            let (ret_op, _) = ctx.create_op(
+                "core.return",
+                "core",
+                inputs,
+                vec![],
+                Attributes::new(),
+                Location::unknown(),
+            );
+            ctx.add_op_to_block(block, ret_op);
         }
 
         func_data.body = Some(region);
@@ -474,6 +506,30 @@ impl FunctionBuilderHandle {
         );
         self.model.functions[self.func_idx] =
             fb.op_with_attrs(op_name, inputs, result, result_type, attrs);
+        self
+    }
+
+    /// Add a gate or other operation with multiple independent SSA results.
+    pub fn op_multi(
+        mut self,
+        name: &str,
+        inputs: &[&str],
+        results: Vec<(&str, ModelType)>,
+    ) -> Self {
+        let fb = std::mem::replace(
+            &mut self.model.functions[self.func_idx],
+            FunctionBuilder::new("__tmp__"),
+        );
+        self.model.functions[self.func_idx] = fb.op_multi(name, inputs, results);
+        self
+    }
+
+    pub fn returns_many(mut self, names: &[&str]) -> Self {
+        let fb = std::mem::replace(
+            &mut self.model.functions[self.func_idx],
+            FunctionBuilder::new("__tmp__"),
+        );
+        self.model.functions[self.func_idx] = fb.returns_many(names);
         self
     }
 
