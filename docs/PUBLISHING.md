@@ -16,9 +16,9 @@ AI, and quantum ecosystems, plus the channels still to pursue.
 | crates.io Trusted Publishing | 13 crates → `rustnew/Lift` workflow `publish.yml` | Recorded configuration; recheck before publishing |
 
 > The repository records all 13 crates as configured for [Trusted Publishing](https://crates.io/docs/trusted-publishing)
-> (OIDC, no API token). Pushing a `v*` tag triggers
+> (OIDC, no API token). A version/dispatch change on main or a `v*` tag triggers
 > [`.github/workflows/publish.yml`](../.github/workflows/publish.yml), which
-> publishes every crate in dependency order. See
+> validates CI, preserves the version tag and publishes missing crates in dependency order. See
 > [CONTRIBUTING.md](../CONTRIBUTING.md#publishing).
 
 ## Previously submitted ecosystem pull requests (status not rechecked)

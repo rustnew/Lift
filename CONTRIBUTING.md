@@ -109,20 +109,22 @@ Releases are published to [crates.io](https://crates.io). The process:
    ```
 
    Backend execution and rendered book checks run in CI as well. Commit and
-   review the changes, merge them, and check CI on the final revision. Then push
-   the exact version tag:
+   review the changes, then merge them to `main`. Changes to `Cargo.toml` or
+   `.github/workflows/publish.yml` on `main` start the publishing workflow.
 
-   ```bash
-   git tag v0.5.0
-   git push origin v0.5.0
-   ```
+   The [`publish` workflow](.github/workflows/publish.yml) repeats the entire CI
+   suite, selects only crates missing at the workspace version, and creates the
+   matching `v<version>` tag before Trusted Publishing. It refuses to move an
+   existing tag to another commit or to reuse a yanked version. Uploads run in
+   dependency order; the final step verifies all 13 registry versions and
+   checksums of archives uploaded by that job.
 
-   The [`publish` workflow](.github/workflows/publish.yml) repeats the complete CI
-   suite and validates the tag before publishing the 13 crates in dependency
-   order through Trusted Publishing. Manual dispatch must select the version
-   tag, not a branch. Per-crate Trusted Publishing is configured on crates.io
-   for `rustnew/Lift` and workflow `publish.yml`; recheck it before releasing.
-   Published versions cannot be overwritten; corrections need a new version.
+   A manual dispatch can run from `main` or the matching version tag. Tag pushes
+   remain supported too. Publication runs are serialized. If an upload fails,
+   rerun the same revision; crates already present are skipped. Corrections to
+   published code require a new version. Per-crate Trusted Publishing is
+   configured for `rustnew/Lift` and `publish.yml`; verify this configuration
+   before releasing.
 
 4. Create a GitHub release:
 

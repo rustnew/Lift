@@ -22,11 +22,14 @@ CI failure was a cancelled macOS job; its LLVM/ONNX, Linux, Windows and MSRV job
 passed. Pages failed at artifact lookup during deployment, separately from book rendering.
 
 This candidate adds package verification to CI and makes the publishing job wait
-for the entire CI suite. Both manual and tag triggers require an exact
-`v<workspace version>` tag; manual dispatch must select `v0.5.0`.
+for the entire CI suite. Pushes changing the workspace manifest or publication workflow on `main` can
+start publication after CI. Manual dispatch supports `main` and the exact
+version tag. The publishing job creates the matching tag with its own scoped
+GitHub token, refuses to move existing tags, skips already present versions
+and verifies all 13 registry versions before reporting success.
 
-After merging the reviewed release candidate and confirming CI on its final
-revision, create and push `v0.5.0`. The `publish.yml` workflow uses the existing
+After merging the reviewed release candidate, the publication workflow checks
+the final revision and creates `v0.5.0` for it. The `publish.yml` workflow uses the existing
 per-crate Trusted Publishing configuration and publishes in dependency order.
 Inspect its result and confirm each crate version before announcing the release.
 Do not claim publication from successful local package checks alone.
@@ -68,9 +71,10 @@ Publication blockers:
 
 - The local shell cannot resolve `github.com` or `crates.io`. Registry upload
   cannot be attempted. The supplied registry credential was not tested or saved.
-- The GitHub connector can inspect the repository but rejects merge and blob
-  writes with HTTP 403, `Resource not accessible by integration`. PR #6 remains
-  open; this release candidate is local and has no final remote CI result.
+- The GitHub connector rejects merge/blob writes with HTTP 403. The owner
+  merged PR #6 as `bd609fd`. Its exact signed commit is preserved in local
+  history, and prepared `main` was successfully pushed as `3c94edb`. The
+  release workflow update still needs its own remote checks and publication result.
 - The connector exposes neither tag creation nor workflow dispatch.
 - The last inspected Pages run uploaded its artifact successfully, then failed
   to find it during deployment. Local book rendering is verified; a successful
