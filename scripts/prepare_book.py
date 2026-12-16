@@ -2,6 +2,7 @@
 """Stage the book with repository-relative documentation paths and check links."""
 from pathlib import Path
 from html.parser import HTMLParser
+import os
 import re
 import shutil
 import sys
@@ -18,24 +19,31 @@ def prepare():
         shutil.rmtree(source)  # generated staging tree, never repository sources
     source.mkdir()
     shutil.copy2(ROOT / "book/book.toml", STAGE / "book.toml")
-    shutil.copy2(ROOT / "book/src/SUMMARY.md", source / "SUMMARY.md")
+    summary = (ROOT / "book/src/SUMMARY.md").read_text()
+    (source / "SUMMARY.md").write_text(summary.replace("(README.md)", "(index.md)"))
     shutil.copytree(ROOT / "docs", source / "docs")
     for name in ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "CODE_OF_CONDUCT.md", "SECURITY.md"]:
-        shutil.copy2(ROOT / name, source / name)
+        shutil.copy2(ROOT / name, source / ("index.md" if name == "README.md" else name))
     for document in source.rglob("*.md"):
         relative = document.relative_to(source)
         original = ROOT / relative
         if relative == Path("SUMMARY.md"):
             original = ROOT / "book/src/SUMMARY.md"
+        elif relative == Path("index.md"):
+            original = ROOT / "README.md"
 
         def repository_link(match):
             target = match.group(1)
             path, _, fragment = target.partition("#")
             if not path or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", path):
                 return match.group(0)
+            repository_target = (original.parent / path).resolve()
+            if repository_target == ROOT / "README.md":
+                destination = Path(os.path.relpath(source / "index.md", document.parent)).as_posix()
+                suffix = "#" + fragment if fragment else ""
+                return f"]({destination}{suffix})"
             if (document.parent / path).exists():
                 return match.group(0)
-            repository_target = (original.parent / path).resolve()
             if repository_target.exists() and repository_target.is_relative_to(ROOT):
                 kind = "tree" if repository_target.is_dir() else "blob"
                 suffix = "#" + fragment if fragment else ""

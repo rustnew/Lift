@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org/)
-[![Workspace version](https://img.shields.io/badge/workspace-0.4.8-green.svg)](Cargo.toml)
+[![Workspace version](https://img.shields.io/badge/workspace-0.5.0-green.svg)](Cargo.toml)
 [![crates.io](https://img.shields.io/crates/v/lift-core.svg)](https://crates.io/crates/lift-core)
 [![Documentation](https://img.shields.io/docsrs/lift-core)](https://docs.rs/lift-core)
 [![CI](https://github.com/rustnew/Lift/actions/workflows/ci.yml/badge.svg)](https://github.com/rustnew/Lift/actions/workflows/ci.yml)
@@ -166,21 +166,23 @@ cargo run --release --locked -p lift-cli -- predict examples/quantum_bell.lif --
 
 The executable is `target/release/lift` (`target/release/lift.exe` on Windows).
 `cargo install lift-cli --locked` installs a published release; it may not contain
-the changes described for `main`. `--allow-incomplete` acknowledges that a static
+the changes described for this checkout. `--allow-incomplete` acknowledges that a static
 prediction is partial; it does not make the estimate hardware-validated.
 
 ### As a library
 
 To use the implementation described here from another Rust project, pin the
-merged implementation revision. Update the pin deliberately when upgrading.
+audited source revision. PR #6 contains this implementation and is still
+awaiting merge; version 0.5.0 remains a local release candidate. Update the pin
+deliberately when upgrading.
 
 ```toml
 [dependencies]
-lift-core   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-ast    = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-tensor = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-opt    = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-export = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-core   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-ast    = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-tensor = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-opt    = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-export = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
 ```
 
 ```rust
@@ -305,7 +307,7 @@ flowchart LR
     V3 --> V4 --> V5 --> V6
 ```
 
-**Implemented on `main` (workspace version 0.4.8)** — `O0`–`O3` pipelines,
+**Implemented in the 0.5.0 release candidate** — `O0`–`O3` pipelines,
 managed-pass rollback, selected semantic contracts, limited CPU quantum
 simulation, checked CPU LLVM/binary ONNX exports, and restricted ONNX JSON import.
 

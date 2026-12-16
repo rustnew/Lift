@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-description = "LIFT compiler backends: LLVM IR, ONNX (opset 21), OpenQASM 3 exporters; CUDA PTX and XLA planned"
+description = "LIFT compiler backends: checked CPU LLVM and ONNX opset 21 subset, experimental OpenQASM 3 formatting"
 keywords = ["export", "llvm", "qasm", "backend", "compiler"]
 categories = ["compilers", "science"]
 

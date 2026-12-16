@@ -7,9 +7,9 @@
 # LIFT User Manual — Complete Usage Guide
 
 > **LIFT** — *Language for Intelligent Frameworks and Technologies*
-> Version 0.4.8
+> Version 0.5.0
 
-This manual is the definitive reference for every use case of the LIFT compiler framework. It presents **real-world problems**, explains how LIFT solves them, and provides **working code examples** for each scenario.
+This manual covers the source APIs, CLI and representative IR use cases. Complete validated examples are runnable; fragments describe APIs in context. Research operations and design sketches do not imply an available execution runtime.
 
 ---
 
@@ -96,11 +96,16 @@ The unified pipeline: **import → verify → analyse → optimise → predict �
 ```bash
 git clone https://github.com/rustnew/Lift.git
 cd Lift
-cargo build --release
-cargo test --workspace   # the workspace regression suite, all pass
+cargo build --workspace --release --locked
+cargo test --workspace --locked
 ```
 
 ### 2.3 Use as a Library
+
+These paths assume your manifest is at the LIFT checkout root. For a separate
+application, use absolute paths to that checkout or the pinned Git dependencies
+in the [README library example](../README.md#as-a-library). Version 0.5.0 is a
+release candidate until its crates.io publication is confirmed.
 
 ```toml
 [dependencies]
@@ -1190,7 +1195,10 @@ Provider-specific gates without implemented standard definitions are rejected.
 This is an experimental interchange path, not a QPU connector or evidence of
 compatibility with every IBM/Rigetti/IonQ/Quantinuum device.
 
-### 12.5 Full Export Pipeline
+### 12.5 Checked Tensor Export Pipeline
+
+This fragment assumes a verified tensor-only `ctx` inside the supported subset.
+Quantum circuits need their own context and use the QASM example in 12.4.
 
 ```rust
 use lift_core::printer::print_ir;
@@ -1203,13 +1211,10 @@ std::fs::write("debug.lif", &ir_text).unwrap();
 let llvm = LlvmExporter::new().export(&ctx).expect("LLVM failed");
 std::fs::write("model.ll", &llvm).unwrap();
 
-// Export to ONNX (for PyTorch/TensorFlow/TensorRT interop)
-let onnx = OnnxExporter::new().export(&ctx).expect("ONNX failed");
+// Export the same supported graph as binary ONNX
+let onnx = OnnxExporter::new().export_binary(&ctx).expect("ONNX failed");
 std::fs::write("model.onnx", &onnx).unwrap();
 
-// Export to QASM (for quantum ops)
-let qasm = QasmExporter::new().export(&ctx).expect("QASM failed");
-std::fs::write("circuit.qasm", &qasm).unwrap();
 ```
 
 ---
@@ -1816,7 +1821,7 @@ let config = LithConfig::default();
 // target.backend = "llvm"
 // target.precision = "fp32"
 // optimisation.level = O2
-// optimisation.passes = ["canonicalize", "constant-folding", "dce", "tensor-fusion"]
+// optimisation.passes = [] (derive the five O2 passes from the level)
 // simulation: all enabled
 // quantum: None
 ```
@@ -1827,13 +1832,18 @@ let config = LithConfig::default();
 
 ### 19.1 Installation
 
-After building with `cargo build --release`, the binary is at
-`target/release/lift-cli` (the crate's package name — there's no `[[bin]]`
-override to shorten it to `lift`, and the same is true after
-`cargo install lift-cli`). Every `lift <command>` example below is exactly
-what you'd run, substituting `lift-cli` for `lift` — or
-`cargo run --release -p lift-cli -- <command>` from a source checkout, which
-is what `examples/validate_all.sh` and this repo's other docs use.
+Build the current source version and install its `lift` executable:
+
+```bash
+cargo build --release --locked -p lift-cli
+cargo install --path crates/lift-cli --locked
+```
+
+The binary is `target/release/lift` (`target/release/lift.exe` on Windows).
+`lift-cli` is the Cargo package name; `lift` is the executable name.
+`cargo install lift-cli --locked` installs the latest published version, which
+may lag this checkout. Source commands can also be run with
+`cargo run --release --locked -p lift-cli -- <command>`.
 
 ### 19.2 Commands
 
@@ -1846,7 +1856,8 @@ lift verify examples/tensor_mlp.lif
 ```
 
 Output:
-```
+<!-- lift-output: verify examples/tensor_mlp.lif -->
+```text
 Verification passed: examples/tensor_mlp.lif
   Values: 11
   Operations: 7
@@ -1868,7 +1879,8 @@ lift analyse examples/tensor_mlp.lif
 ```
 
 Output:
-```
+<!-- lift-output: analyse examples/tensor_mlp.lif -->
+```text
 === LIFT Analysis Report ===
 File: examples/tensor_mlp.lif
 
@@ -1879,12 +1891,12 @@ Operations: 7
 
 Compute:
   Total FLOPs: 407.10 KFLOP
-  Total memory: 802.22 KiB
-  Peak memory: 801.22 KiB
+  Total memory: 804.30 KiB
+  Peak memory: 800.10 KiB
 
 Op breakdown:
-  tensor.matmul: 2
   tensor.add: 2
+  tensor.matmul: 2
   core.return: 1
   tensor.softmax: 1
   tensor.relu: 1
@@ -1902,13 +1914,15 @@ lift print examples/quantum_bell.lif
 ```
 
 Output:
-```
+<!-- lift-output: print examples/quantum_bell.lif -->
+```text
 module @bell_state {
     func @bell(%v0: qubit, %v1: qubit) -> (qubit, qubit) {
         %v2 = "quantum.h"(%v0) : (qubit) -> qubit
         %v3, %v4 = "quantum.cx"(%v2, %v1) : (qubit, qubit) -> (qubit, qubit)
         "core.return"(%v3, %v4) : (qubit, qubit) -> ()
     }
+
 }
 ```
 
@@ -1951,14 +1965,15 @@ lift predict examples/tensor_mlp.lif --device h100
 ```
 
 Output:
-```
+<!-- lift-output: predict examples/tensor_mlp.lif --device h100 -->
+```text
 === LIFT Performance Prediction ===
 Device: H100
 
 Compute time: 0.0000 ms
 Memory time: 0.0002 ms
 Predicted time: 0.0002 ms
-Arithmetic intensity: 0.50 FLOP/byte
+Arithmetic intensity: 0.49 FLOP/byte
 Bottleneck: memory
 ```
 
@@ -1968,8 +1983,11 @@ Bottleneck: memory
 # Export to LLVM IR
 lift export examples/tensor_mlp.lif --backend llvm -o model.ll
 
-# Export to ONNX (opset 21)
+# Export binary ONNX (opset 21)
 lift export examples/tensor_mlp.lif --backend onnx -o model.onnx
+
+# Export the same model as readable protobuf JSON
+lift export examples/tensor_mlp.lif --backend onnx --format json -o model.json
 
 # Export to OpenQASM 3.0
 lift export examples/quantum_bell.lif --backend qasm -o circuit.qasm
@@ -1992,34 +2010,60 @@ lift export examples/quantum_bell.lif --backend qasm
 
 ### 20.1 Using lift-codegen
 
-The `lift-codegen` binary generates models from Rust code and exports all formats automatically:
+The `lift-codegen` binary generates four IR models and a configuration under
+`examples/`. It attempts each relevant backend and reports unsupported exports
+with `[UNSUPPORTED LLVM]` or `[UNSUPPORTED ONNX]`; a successful model generation does not guarantee every export:
 
 ```bash
-cargo run --bin lift-codegen
+cargo run --locked --bin lift-codegen
 ```
 
 Output:
-```
-╔═════════════════════════════════════════════════════════════╗
-║  LIFT Code Generator — Models from Rust                      ║
-╚═════════════════════════════════════════════════════════════╝
+<!-- lift-codegen-output -->
+```text
+╔══════════════════════════════════════════════════════════════╗
+║  LIFT Code Generator — Models from Rust                     ║
+╚══════════════════════════════════════════════════════════════╝
 
 ── Generating Phi-3-mini ──
   [WRITE] examples/phi3_generated.lif (2703 bytes)
   [VERIFY] OK — 20 ops, 32 values
-  [ANALYSE] FLOPs=54.43 GFLOP, Memory=1.23 GiB, Ops=20
+  [ANALYSE] FLOPs=54.43 GFLOP, Memory=1.24 GiB, Ops=20
   [OPTIMISE] No changes
-  [EXPORT] examples/phi3_generated.ll (5918 bytes)
-  [EXPORT] examples/phi3_generated.onnx (10563 bytes)
+  [UNSUPPORTED LLVM] contiguous f32/f64 tensor required
+  [UNSUPPORTED ONNX] export requires exactly one module and one function
+
+── Generating MLP Classifier ──
+  [WRITE] examples/mlp_generated.lif (1110 bytes)
+  [VERIFY] OK — 10 ops, 16 values
+  [ANALYSE] FLOPs=1.07 MFLOP, Memory=2.06 MiB, Ops=10
+  [OPTIMISE] Changed: tensor-fusion
+  [EXPORT] examples/mlp_generated.ll (3152 bytes)
+  [EXPORT] examples/mlp_generated.onnx (1856 bytes)
+
+── Generating ResNet Block ──
+  [WRITE] examples/resnet_generated.lif (1123 bytes)
+  [VERIFY] OK — 8 ops, 14 values
+  [ANALYSE] FLOPs=465.03 MFLOP, Memory=11.77 MiB, Ops=8
+  [OPTIMISE] No changes
+  [UNSUPPORTED LLVM] unhandled attributes on tensor.conv2d
+  [UNSUPPORTED ONNX] tensor.batchnorm
 
 ── Generating VQE Circuit ──
-  [WRITE] examples/vqe_generated.lif (345 bytes)
-  [VERIFY] OK — 5 ops, 6 values
+  [WRITE] examples/vqe_generated.lif (417 bytes)
+  [VERIFY] OK — 5 ops, 7 values
   [ANALYSE] FLOPs=0 FLOP, Memory=0 B, Ops=5
   [OPTIMISE] No changes
-  [EXPORT] examples/vqe_generated.ll (3248 bytes)
-  [EXPORT] examples/vqe_generated.onnx (2023 bytes)
-  [EXPORT] examples/vqe_generated.qasm (120 bytes)
+  [UNSUPPORTED LLVM] single block and single tensor return required
+  [UNSUPPORTED ONNX] tensor type required
+  [EXPORT] examples/vqe_generated.qasm (148 bytes)
+
+── Generating Optimization Config ──
+  [WRITE] examples/generated_optimize.lith (383 bytes)
+
+╔══════════════════════════════════════════════════════════════╗
+║  Models generated; supported backend exports written.      ║
+╚══════════════════════════════════════════════════════════════╝
 ```
 
 ### 20.2 ModelBuilder API
@@ -2047,9 +2091,9 @@ model.write_lif("my_mlp.lif").unwrap();
 let ctx = model.build_context();
 lift_core::verifier::verify(&ctx).unwrap();
 
-// Export to all backends
+// Export this tensor graph to the two supported tensor backends
 let llvm = lift_export::LlvmExporter::new().export(&ctx).unwrap();
-let onnx = lift_export::OnnxExporter::new().export(&ctx).unwrap();
+let onnx = lift_export::OnnxExporter::new().export_binary(&ctx).unwrap();
 std::fs::write("my_mlp.ll", &llvm).unwrap();
 std::fs::write("my_mlp.onnx", &onnx).unwrap();
 ```
@@ -2390,7 +2434,7 @@ lift export input.lif --backend qasm -o circuit.qasm
 
 ---
 
-*LIFT v0.4.8 — MIT License — https://github.com/rustnew/Lift*
+*LIFT v0.5.0 — MIT License — https://github.com/rustnew/Lift*
 
 ## Multiwire model construction
 

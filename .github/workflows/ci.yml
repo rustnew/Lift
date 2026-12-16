@@ -4,11 +4,23 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  packages:
+    name: Release packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/validate_release.py
+      - run: cargo package --workspace --exclude lift-tests --exclude lift-demo --locked
+      - run: python3 scripts/validate_release.py --check-archives
+
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
@@ -91,7 +103,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: cargo build --locked -p lift-cli
+      - run: cargo build --locked -p lift-cli -p lift-codegen
+      - name: Build API documentation without warnings
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
       - run: python scripts/validate_documentation.py
       - run: python scripts/prepare_book.py
       - uses: peaceiris/actions-mdbook@v2

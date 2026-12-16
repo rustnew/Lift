@@ -2,7 +2,8 @@
 //!
 //! Provides 21 hybrid operations for variational quantum circuits (VQC, VQE,
 //! QAOA), gradient methods (parameter shift, adjoint differentiation, SPSA),
-//! data encoding strategies, GPU↔QPU transfers, and co-execution policies.
+//! data encoding strategies, transfer representations, and co-execution metadata.
+//! These are IR and analytical APIs; no GPU/QPU transfer or training runtime is supplied.
 
 pub mod dialect;
 pub mod encoding;

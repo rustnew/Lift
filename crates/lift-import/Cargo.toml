@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-description = "LIFT compiler importers: PyTorch FX, ONNX, Qiskit, and OpenQASM 3 frontends"
+description = "LIFT compiler importer: checked static FP32 ONNX JSON subset; PyTorch FX and OpenQASM import planned"
 keywords = ["import", "onnx", "pytorch", "qasm", "compiler"]
 categories = ["compilers", "science"]
 

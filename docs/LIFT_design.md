@@ -11,14 +11,14 @@
 
 **Language for Intelligent Frameworks and Technologies**
 
-The first Intermediate Representation built natively for both AI and Quantum Computing.
+A shared intermediate representation for tensor and quantum programs.
 
 *Simulate before you run. Compile once. Optimise everywhere.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](../LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://rustlang.org)
 [![CI](https://github.com/rustnew/Lift/actions/workflows/ci.yml/badge.svg)](https://github.com/rustnew/Lift/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-0.4.8-blue.svg)](CAPABILITIES.md)
+[![Version](https://img.shields.io/badge/Version-0.5.0-blue.svg)](CAPABILITIES.md)
 [![Status](https://img.shields.io/badge/Status-Research%20Alpha-gold.svg)](CAPABILITIES.md)
 
 </div>
@@ -68,12 +68,12 @@ project does not establish superiority over other compiler frameworks.
 
 ```
   USER        .lif source  |  .lith config  |  lift(1) CLI
-  FRONTEND    Lexer > Parser > AST > SSA Builder  |  Importers: ONNX, PyTorch FX, OpenQASM 3
+  FRONTEND    Lexer > Parser > AST > SSA Builder  |  ONNX JSON subset (FX/QASM planned)
   DIALECTS    LIFT-CORE  |  LIFT-TENSOR  |  LIFT-QUANTUM  |  LIFT-HYBRID
   ANALYSIS    Shape inference  |  FLOP count  |  Noise sim  |  Energy model  |  Roofline
   PASSES      TensorFusion  FlashAttention  GateCancellation  RotationMerge  LayoutMapping  CSE ...
   BACKENDS    OpenQASM 3 (experimental subset) | LLVM IR (CPU subset) | ONNX (checked subset)  |  CUDA PTX, XLA (planned)
-  HARDWARE    H100 / A100 / MI300  |  IBM Kyoto / Rigetti / IonQ  |  TPU
+  MODELS      Static GPU/QPU profiles; these do not provide hardware execution
 ```
 
 ### Crate Map
@@ -88,7 +88,7 @@ project does not establish superiority over other compiler frameworks.
 | `lift-sim` | Analysis engine | Cost models (A100/H100), quantum cost (superconducting/trapped-ion/neutral-atom), energy, carbon |
 | `lift-predict` | Prediction | Roofline model, budget enforcement |
 | `lift-opt` | Optimisation | 13 passes: DCE, constant fold, tensor fusion, flash attention, gate cancel, rotation merge, CSE, quantisation, noise-aware schedule, layout mapping, canonicalise, gate decomposition, real routing |
-| `lift-import` | Importers | ONNX, PyTorch FX, OpenQASM 3 |
+| `lift-import` | Importers | Static FP32 ONNX JSON subset; FX/OpenQASM return explicit errors |
 | `lift-export` | Backends | LLVM IR, ONNX (opset 21), OpenQASM 3 |
 | `lift-config` | Configuration | `.lith` parser and validator |
 | `lift-cli` | CLI | `lift verify`, `lift analyse`, `lift print`, `lift optimise`, `lift predict`, `lift export` |
@@ -105,13 +105,13 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 # Clone and build
 git clone https://github.com/rustnew/Lift.git
 cd Lift
-cargo build --release
+cargo build --workspace --release --locked
 
 # Run tests (workspace tests)
-cargo test --workspace
+cargo test --workspace --locked
 
 # Install the `lift` CLI on your PATH (or use `cargo run -p lift-cli --` instead)
-cargo install lift-cli
+cargo install --path crates/lift-cli --locked
 ```
 
 ### Example: Tensor Program
@@ -214,13 +214,13 @@ All 13 passes are reachable from the CLI and from `.lith`'s `[optimisation] pass
 | `lift-sim` | Experimental; see capability boundaries | Cost models, energy model, quantum simulation, budget tracking |
 | `lift-predict` | Experimental; see capability boundaries | Roofline model, budget enforcement |
 | `lift-opt` | Experimental; see capability boundaries | 13 optimisation passes |
-| `lift-import` | Skeleton | ONNX/PyTorch FX/OpenQASM 3 importers parse the source format but don't yet convert nodes into LIFT ops |
+| `lift-import` | Restricted | Static FP32 ONNX protobuf-JSON MatMul/Add/Relu translates into IR; binary ONNX, PyTorch FX and OpenQASM import are unavailable |
 | `lift-export` | Active | CPU LLVM and ONNX have checked executable subsets; OpenQASM exports supported standard instructions and rejects unsupported semantics |
 | `lift-config` | Experimental; see capability boundaries | `.lith` parser and types |
 | `lift-cli` | Experimental; see capability boundaries | verify, analyse, print, optimise, predict, export |
 | `lift-codegen` | Experimental; see capability boundaries | programmatic model generation, multi-format export |
 
-**Test suite:** workspace tests, 100% pass rate across 15 workspace members.
+**Local verification (2026-12-16):** 618 Rust tests pass across 15 workspace members on stable and Rust 1.80.1. The final release revision still needs remote platform checks; see [the release record](RELEASE-0.5.0.md).
 
 ---
 
@@ -231,10 +231,10 @@ All 13 passes are reachable from the CLI and from `.lith`'s `[optimisation] pass
 | Core IR + Dialects | Done | SSA IR and declared tensor/quantum/hybrid catalogs; semantic coverage varies |
 | Optimisation Passes | Done | 13 passes implemented and tested |
 | Analysis Engine | Done | Cost models, energy, noise simulation |
-| Functional Import/Export | Planned (v0.5) | Real ONNX/PyTorch FX/OpenQASM import; full 50+-gate OpenQASM export |
+| Broader Import/Export | Planned | Binary ONNX/PyTorch FX/OpenQASM import and expanded checked export coverage |
 | Hardware Backends | Planned | CUDA PTX, native OpenQASM execution |
 | Python Bindings | Planned | PyO3-based Python API |
-| v1.0 Release | Q4 2026 | Full pipeline, benchmarks, arXiv paper |
+| v1.0 Release | No committed date | Requires broader semantics, workload qualification and documented compatibility |
 
 ---
 
@@ -243,7 +243,7 @@ All 13 passes are reachable from the CLI and from `.lith`'s `[optimisation] pass
 | Area | Difficulty | Description |
 |------|-----------|-------------|
 | CUDA PTX backend | Hard | GPU code generation for tensor ops |
-| State vector simulator | Medium | Quantum circuit simulator (CPU + GPU) |
+| State vector simulator | Medium | Extend the existing ideal CPU gate subset; measurement/noise and GPU execution remain future work |
 | Qiskit importer | Medium | Import Qiskit circuits into LIFT IR |
 | API documentation | Easy | Rustdoc for all public items |
 | Tutorials | Easy | Getting started guides and examples |

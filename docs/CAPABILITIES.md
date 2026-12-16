@@ -26,7 +26,7 @@ ABI details are in [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md).
 | Hybrid contracts | Documented tensor/qubit arities and result types | IR representation only; no VQE/QAOA/gradient or transfer runtime |
 | CLI budgets | `optimise` checks static FLOP/memory/time/fidelity/depth limits before writing output | Incomplete estimates and opaque hybrid execution fail; time profiles are A100/H100 models |
 | Documentation | Complete IR/configuration fixtures and selected Rust API examples run in CI; rendered book links checked | Fragments and future APIs are not universal execution coverage |
-| Rebuilds | Tracked Cargo.lock and --locked CI, Rust 1.80.1 and stable tests | A new release still requires versioned packaging and release checks |
+| Rebuilds | Tracked Cargo.lock, locked MSRV/stable tests, distributable archive checks and CI-gated publication | Registry upload and final platform CI must succeed for each release |
 
 ## Verification entry points
 
@@ -39,6 +39,10 @@ cargo +1.80.1 test --workspace --locked
 bash examples/validate_all.sh
 python -m pip install -r tests/backend-requirements.txt
 python scripts/validate_backends.py
+cargo build --locked -p lift-cli -p lift-codegen
+python3 scripts/validate_documentation.py
+cargo package --workspace --exclude lift-tests --exclude lift-demo --locked
+python3 scripts/validate_release.py --check-archives
 ```
 
 The workspace contains 618 tests. The example script performs 85 smoke and
@@ -61,3 +65,7 @@ are not qualified. Use the explicit subset and its calling contract; validate
 real workloads before relying on latency, memory or hardware-cost estimates.
 
 Quantum and documentation follow-up evidence: [QUANTUM-STABILIZATION.md](QUANTUM-STABILIZATION.md).
+
+The current candidate and deployment qualification gaps are tracked in
+[RELEASE-0.5.0.md](RELEASE-0.5.0.md). Successful tests alone do not establish
+production support for workloads outside the execution contract.

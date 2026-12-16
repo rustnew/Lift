@@ -14,7 +14,8 @@
 //!   6. Runs optimization passes
 //!   7. Exports to LLVM IR
 //!
-//! All files are written to the project root.
+//! Files are written under examples/ relative to the working directory.
+//! Unsupported backend exports are reported explicitly and skipped.
 //! ============================================================================
 
 use lift_core::model_builder::*;

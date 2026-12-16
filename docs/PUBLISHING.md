@@ -3,25 +3,25 @@
 This document tracks where LIFT is published and referenced across the Rust,
 AI, and quantum ecosystems, plus the channels still to pursue.
 
-## Published & live
+## Publication records and current checks
 
 | Channel | URL | Status |
 |---------|-----|--------|
-| crates.io (13 crates) | https://crates.io/crates/lift-core | ✅ v0.4.8 |
+| crates.io (13 crates) | https://crates.io/crates/lift-core | Last recorded release: v0.4.8; 0.5.0 not published |
 | docs.rs (13 crates) | https://docs.rs/lift-core | ✅ |
 | GitHub repo | https://github.com/rustnew/Lift | ✅ |
-| GitHub Releases | https://github.com/rustnew/Lift/releases | ✅ 9 releases |
-| GitHub Pages (docs book) | https://rustnew.github.io/Lift/ | ✅ |
+| GitHub Releases | https://github.com/rustnew/Lift/releases | Historical releases; current count not rechecked |
+| GitHub Pages (docs book) | https://rustnew.github.io/Lift/ | Latest inspected deployment failed; local book build checked |
 | GitHub Discussions | https://github.com/rustnew/Lift/discussions | ✅ |
-| crates.io Trusted Publishing | 13 crates → `rustnew/Lift` workflow `publish.yml` | ✅ configured |
+| crates.io Trusted Publishing | 13 crates → `rustnew/Lift` workflow `publish.yml` | Recorded configuration; recheck before publishing |
 
-> **Publishing is now secure**: all 13 crates use [Trusted Publishing](https://crates.io/docs/trusted-publishing)
+> The repository records all 13 crates as configured for [Trusted Publishing](https://crates.io/docs/trusted-publishing)
 > (OIDC, no API token). Pushing a `v*` tag triggers
 > [`.github/workflows/publish.yml`](../.github/workflows/publish.yml), which
 > publishes every crate in dependency order. See
 > [CONTRIBUTING.md](../CONTRIBUTING.md#publishing).
 
-## Pull requests submitted (awaiting merge)
+## Previously submitted ecosystem pull requests (status not rechecked)
 
 | List | PR | Section |
 |------|----|---------|
@@ -55,7 +55,7 @@ Ready-to-post texts for each channel are in [ANNOUNCEMENTS.md](ANNOUNCEMENTS.md)
 
 | Channel | When | Notes |
 |---------|------|-------|
-| arXiv paper | v1.0 (Q4 2026) | Already in roadmap |
+| arXiv paper | After appropriate evaluation | No committed date |
 | Papers With Code | After arXiv | Link the repo |
 | Quantum Open Source Foundation (QOSF) | Any time | Community + mentorship |
 | Unitary Fund | Any time | Grants for open-source quantum projects |
@@ -63,40 +63,16 @@ Ready-to-post texts for each channel are in [ANNOUNCEMENTS.md](ANNOUNCEMENTS.md)
 ## Notes
 
 - The crate name `lift` is taken on crates.io (a DB migration tool, unrelated).
-  `lift-ir` is available if a standalone brand name is ever needed.
+  Availability of alternative names must be checked before reserving them.
 - lib.rs indexes crates.io automatically; no manual submission needed.
 
-## Capabilities & readiness (v0.4.8) — truth check for marketing & reprise
+## Release candidate 0.5.0
 
-> Written 2026-08-05 (pause until ~2026-09). Keep this in sync with every
-> release so the messaging never overpromises. **Rule of thumb**: announce what
-> the *code* does today, not what the roadmap plans.
+The workspace version is 0.5.0. The registry's last confirmed release in the
+repository is 0.4.8; 0.5.0 is a candidate until the publishing workflow succeeds
+for all 13 crates. See [RELEASE-0.5.0.md](RELEASE-0.5.0.md) for checks and blockers.
 
-### ✅ Already usable today
-
-| Area | Status | Audience |
-|------|--------|----------|
-| IR construction (modules, functions, blocks, ops, regions, values, types) | Solid | Compiler developers |
-| Dialects: 110 tensor ops, 48 quantum gates, 21 hybrid ops (full types/API) | Real | API consumers |
-| 13 optimisation passes (fusion, DCE, rewrites…) + pass framework | Real | Pass developers |
-| IR verifier | Real | Program validation |
-| Quantum analysis: circuit depth, estimated fidelity, depolarising noise | Real but **static** | Estimation only, no execution |
-| Export: QASM (all 48 gates), ONNX (70+/110 ops, opset 21) | Real, partial coverage | Prototyping, QASM hardware runs |
-| Export: LLVM-IR | Text skeleton, not executable | Not yet usable for real compilation |
-
-### ❌ NOT yet usable (honest gaps — these are the v0.5/v0.6 plan)
-
-| Gap | Impact |
-|-----|--------|
-| No real simulator — `quantum_sim.rs` is static analysis, not state-vector simulation | Cannot run a circuit to get states/amplitudes |
-| Importers are ~55-line skeletons (ONNX / PyTorch FX / QASM), not full parsers | Cannot load a real `.onnx` / `.qasm` file end-to-end |
-| No real LLVM lowering — backend emits IR text, not executable bytecode | Cannot compile-and-run natively |
-| No tensor execution — numpy-like interpreter is planned (v0.5) | Tensor ops do not compute yet |
-
-### 🎯 One-line positioning (use in all marketing)
-
-> **"Rust compiler framework: unified SSA IR for AI + quantum, 13 optimisation
-> passes, O0-O3 pipelines, LLVM/ONNX/QASM backends."**
-
-This is accurate today. It is a **framework** (build compilers with it), not yet
-an end-to-end compiler you can feed a model/circuit into and run.
+The supported execution subset and remaining limits are maintained in
+[CAPABILITIES.md](CAPABILITIES.md), [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md)
+and [QUANTUM-STABILIZATION.md](QUANTUM-STABILIZATION.md). Historical marketing
+checklists are superseded by these contracts.

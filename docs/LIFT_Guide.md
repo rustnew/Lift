@@ -13,7 +13,7 @@
 > **LIFT** — *Language for Intelligent Frameworks and Technologies*
 > Unified intermediate representation for AI and quantum computing.
 
-This document describes **every feature** of the LIFT framework, numbered and organised by crate. For each feature: what it does, how to use it, and which other features to combine it with.
+This guide describes the public APIs and operation catalogs, organised by crate. Complete checked examples are distinguished from fragments and design sketches. Use the supported backend subset for executable tensor programs.
 
 ---
 
@@ -85,17 +85,17 @@ Source (.lif) → Lexer → Parser → IR (SSA) → Verification → Optimisatio
 
 ```toml
 [dependencies]
-lift-core     = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-ast      = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-tensor   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-quantum  = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-hybrid   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-opt      = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-sim      = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-predict  = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-import   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-export   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
-lift-config   = { git = "https://github.com/rustnew/Lift.git", rev = "9d9a8d852cb7c96f23403c0662bbbc782ac6f769" }
+lift-core     = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-ast      = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-tensor   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-quantum  = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-hybrid   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-opt      = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-sim      = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-predict  = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-import   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-export   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-config   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
 ```
 
 ---
@@ -1493,12 +1493,10 @@ let qasm = exporter.export(&ctx).expect("QASM export failed");
 std::fs::write("output.qasm", &qasm).unwrap();
 ```
 
-Produces OpenQASM 3.0 executable on IBM Quantum, Rigetti, IonQ, Quantinuum.
-Every one of the 48 `QuantumGate` variants has a match arm — 46 emit a real
-gate instruction, and `IfElse`/`ParamGate` (control-flow and generic
-wrappers, not literal gates) emit a descriptive comment instead. Qubit
-indices are resolved by following each gate's actual SSA operand back to its
-owning qubit, not assigned from a counter.
+Emits the supported OpenQASM 3 standard subset with `stdgates.inc` and SSA wire
+tracking. Generic/control-flow wrappers and provider gates without implemented
+standard definitions return errors. Selected outputs are independently parsed;
+QPU execution and provider interoperability remain unqualified.
 
 **Combine with**: `lift-opt` (optimise before export), `lift-quantum::Provider` (transpile to native gate set).
 
@@ -1626,22 +1624,21 @@ Exports to **LLVM IR**, **ONNX** (opset 21), or **OpenQASM 3.0**.
 
 ## 14. lift-codegen — Programmatic Model Generation
 
-The `lift-codegen` binary lets you define models directly from Rust code and automatically generate all export formats.
+The `lift-codegen` binary defines models with the Rust API, writes their IR and
+configuration, and attempts relevant exports. Unsupported backends report an
+explicit `[UNSUPPORTED LLVM]` or `[UNSUPPORTED ONNX]` reason.
 
 ### 14.1 Running the Code Generator
 
 ```bash
-cargo run --bin lift-codegen
+cargo run --locked --bin lift-codegen
 ```
 
-This generates into `examples/`:
-- **4 `.lif` models** — Phi-3-mini, MLP, ResNet block, VQE circuit
-- **4 `.ll` files** — LLVM IR exports
-- **4 `.onnx` files** — ONNX exports
-- **1 `.qasm` file** — OpenQASM export (for quantum models only)
-- **1 `.lith` config** — H100 optimization configuration
-
-Each model is automatically verified, analysed, optimised, and exported.
+This writes four `.lif` models (Phi-3-mini, MLP, ResNet block and VQE) and one
+`.lith` configuration. The checked MLP exports to `.ll` and binary `.onnx`;
+the VQE circuit exports to `.qasm`. Phi-3/ResNet tensor kernels and quantum
+LLVM/ONNX exports are unsupported and are skipped explicitly. Run in a scratch
+checkout if you want to preserve existing generated examples.
 
 ### 14.2 ModelBuilder API
 
@@ -1667,28 +1664,32 @@ lift_core::verifier::verify(&ctx).unwrap();
 
 ### 14.3 Multi-Target Export from Code
 
-```rust
-let ctx = model.build_context();
+Continue with the tensor `model` from section 14.2. This pipeline checks each
+managed pass and writes binary ONNX. A quantum circuit uses a separate context
+and the QASM exporter; a mixed context is not exportable to all backends.
 
-// Optimise first
+```rust
+use lift_core::{DialectRegistry, PassManager, PassResult};
+
+let mut ctx = model.build_context();
+let mut registry = DialectRegistry::new();
+lift_core::dialect::register_builtin_dialects(&mut registry);
+lift_tensor::dialect::register_tensor_dialect(&mut registry);
+
 let mut pm = PassManager::new();
 pm.add_pass(Box::new(lift_opt::Canonicalize));
 pm.add_pass(Box::new(lift_opt::ConstantFolding));
 pm.add_pass(Box::new(lift_opt::DeadCodeElimination));
 pm.add_pass(Box::new(lift_opt::TensorFusion));
-pm.run_all(&mut ctx);
-
-// Export to all 3 backends
-let llvm_ir = lift_export::LlvmExporter::new().export(&ctx).unwrap();
-let onnx_ir = lift_export::OnnxExporter::new().export(&ctx).unwrap();
-std::fs::write("my_model.ll", &llvm_ir).unwrap();
-std::fs::write("my_model.onnx", &onnx_ir).unwrap();
-
-// Export QASM only if quantum ops present
-if ctx.ops.iter().any(|(_, op)| ctx.strings.resolve(op.name).starts_with("quantum.")) {
-    let qasm_ir = lift_export::QasmExporter::new().export(&ctx).unwrap();
-    std::fs::write("my_model.qasm", &qasm_ir).unwrap();
+for (name, result) in pm.run_all_with_dialects(&mut ctx, &registry) {
+    assert!(!matches!(result, PassResult::Error(_) | PassResult::RolledBack),
+            "pass {name} failed: {result:?}");
 }
+
+let llvm_ir = lift_export::LlvmExporter::new().export(&ctx).unwrap();
+let onnx_model = lift_export::OnnxExporter::new().export_binary(&ctx).unwrap();
+std::fs::write("my_model.ll", llvm_ir).unwrap();
+std::fs::write("my_model.onnx", onnx_model).unwrap();
 ```
 
 **Combine with**: All other crates. `ModelBuilder` is the programmatic entry point for defining models without `.lif` files.
@@ -1697,78 +1698,42 @@ if ctx.ops.iter().any(|(_, op)| ctx.strings.resolve(op.name).starts_with("quantu
 
 ## 15. Combinations and Complete Pipelines
 
-### 15.1 Complete AI Pipeline (Transformer)
+### 15.1 Checked Tensor Pipeline (MLP)
 
-```rust
-// 1. Import an ONNX model
-let ctx = OnnxImporter::new().import("bert.onnx")?;
+Run from the repository root after building/installing the source CLI. This
+MLP uses supported tensor operations. Transformer/FlashAttention/quantization
+IR cannot currently follow this executable export path.
 
-// 2. Verify
-verifier::verify(&ctx)?;
-
-// 3. Analyse
-let report = analyze_module(&ctx);
-
-// 4. Optimise
-let mut pm = PassManager::new();
-pm.add_pass(Box::new(Canonicalize));
-pm.add_pass(Box::new(ConstantFolding));
-pm.add_pass(Box::new(DeadCodeElimination));
-pm.add_pass(Box::new(CommonSubexprElimination));
-pm.add_pass(Box::new(TensorFusion));
-pm.add_pass(Box::new(FlashAttentionPass { seq_len_threshold: 512 }));
-pm.add_pass(Box::new(QuantisationPass {
-    target_dtype: QuantTarget::Int8,
-    mode: QuantMode::Dynamic,
-}));
-pm.add_pass(Box::new(DeadCodeElimination));
-pm.run_all(&mut ctx);
-
-// 5. Predict performance
-let h100 = CostModel::h100();
-let pred = predict_performance(&analyze_module(&ctx), &h100);
-
-// 6. Export to LLVM and ONNX
-let llvm = LlvmExporter::new().export(&ctx)?;
-let onnx = OnnxExporter::new().export(&ctx)?;
-std::fs::write("bert_optimised.ll", llvm)?;
-std::fs::write("bert_optimised.onnx", onnx)?;
+```bash
+lift verify examples/tensor_mlp.lif
+lift analyse examples/tensor_mlp.lif --format json
+lift optimise examples/tensor_mlp.lif --config examples/cpu_checked.lith --output mlp_optimised.lif
+lift predict mlp_optimised.lif --device h100
+lift export mlp_optimised.lif --backend llvm --output mlp_optimised.ll
+lift export mlp_optimised.lif --backend onnx --output mlp_optimised.onnx
 ```
 
-### 15.2 Complete Quantum Pipeline (Bell State)
+LLVM output must be linked with the shipped C runtime and a caller that meets
+[the ABI contract](PRODUCTION-SUBSET.md). Predictions are static estimates.
 
-```rust
-// 1. Parse the circuit
-let ctx = load_lif_file("quantum_bell.lif")?;
+### 15.2 Quantum IR Pipeline (Bell State)
 
-// 2. Analyse noise
-let quantum = analyze_quantum_ops(&ctx);
-let sc = QuantumCostModel::superconducting_default();
-let fidelity = sc.circuit_fidelity(
-    quantum.one_qubit_gates, quantum.two_qubit_gates
-);
+These commands verify and transform IR, report static estimates and format a
+standard OpenQASM circuit. They do not submit jobs to a QPU.
 
-// 3. QEC if needed
-if fidelity < 0.99 {
-    let analysis = QecAnalysis::analyse(2, 5,
-        QecCode::SurfaceCode { distance: 3 }, 0.001);
-    println!("Physical qubits needed: {}", analysis.physical_qubits);
-}
-
-// 4. Optimise
-let mut pm = PassManager::new();
-pm.add_pass(Box::new(GateCancellation));
-pm.add_pass(Box::new(RotationMerge));
-pm.add_pass(Box::new(NoiseAwareSchedule));
-pm.add_pass(Box::new(LayoutMapping));
-pm.run_all(&mut ctx);
-
-// 5. Export to QASM
-let qasm = QasmExporter::new().export(&ctx)?;
-std::fs::write("bell_optimised.qasm", qasm)?;
+```bash
+lift verify examples/quantum_bell.lif
+lift analyse examples/quantum_bell.lif
+lift optimise examples/quantum_bell.lif --output bell_optimised.lif
+lift predict bell_optimised.lif --quantum superconducting
+lift export bell_optimised.lif --backend qasm --output bell_optimised.qasm
 ```
 
-### 15.3 Complete Hybrid Pipeline (VQE)
+### 15.3 Hybrid Budget Accounting Sketch (VQE)
+
+This fragment configures metadata and charges assumed costs to a budget. It
+does not execute or train a VQE model. A caller must supply actual execution
+and measured resource accounting separately.
 
 ```rust
 // 1. Configure encoding
@@ -1794,7 +1759,7 @@ let mut rb = ReactiveBudget::new(budget);
 
 // 4. VQE optimisation loop
 for iteration in 0..100 {
-    // Execute the quantum circuit
+    // Account for assumed costs; no quantum circuit executes in this loop
     rb.consume(10_000, 1_000, 0.5, 0.999);
     
     if rb.check_remaining().is_err() {

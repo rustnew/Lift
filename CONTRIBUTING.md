@@ -29,7 +29,7 @@ Clone and build:
 ```bash
 git clone git@github.com:rustnew/Lift.git
 cd Lift
-cargo build --workspace
+cargo build --workspace --locked
 ```
 
 ## Project layout
@@ -45,31 +45,32 @@ LIFT is a Cargo workspace of 13 published crates, organised by dependency layer:
 | L4 — Tools | `lift-cli`, `lift-codegen` | CLI; programmatic model generation |
 
 `lift-tests` (`publish = false`) holds the integration test suite. `lift-demo`
-(`publish = false`) is a standalone, end-to-end hybrid AI+quantum pipeline
-walkthrough — useful as a worked example, not part of the library API.
+(`publish = false`) contains a synthetic CPU classifier and historical IR
+integration fixtures. Its [README](crates/lift-demo/README.md) distinguishes the
+runnable example from unsupported export paths.
 
 ## Building and testing
 
 ```bash
 # Build the whole workspace
-cargo build --workspace
+cargo build --workspace --locked
 
 # Run all tests
-cargo test --workspace
+cargo test --workspace --locked
 
 # Build a single crate
-cargo build -p lift-core
+cargo build --locked -p lift-core
 ```
 
 ## Code style
 
 - Run `rustfmt` — CI enforces `cargo fmt --all --check`.
-- Run `clippy` with warnings denied — CI enforces `cargo clippy --all-targets -- -D warnings`.
+- Run `clippy` with warnings denied — CI enforces `cargo clippy --all-targets --locked -- -D warnings`.
 - Keep changes minimal and focused on a single concern.
 
 ```bash
 cargo fmt --all
-cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --locked -- -D warnings
 ```
 
 ## Validation
@@ -91,28 +92,42 @@ Releases are published to [crates.io](https://crates.io). The process:
 1. Bump the version in `Cargo.toml` (`[workspace.package] version`) and update
    version references across `README.md` and the docs (`docs/LIFT_Guide.md`,
    `docs/LIFT_Manual.md`, `docs/LIFT_design.md`, `docs/DIALECTS.md`).
-2. Update `CHANGELOG.md`.
-3. Push a version tag — the [`publish` workflow](.github/workflows/publish.yml)
-   publishes all 13 crates automatically in dependency order
-   (L0 → L1 → L2 → L3 → L4) using **Trusted Publishing** (OIDC, no API token):
+2. Update `CHANGELOG.md` and record scope, migration, verification and remaining
+   blockers in the release record. A version number alone does not establish
+   production readiness; qualify the intended workload against the backend contract.
+3. Run the full checks, including the distributable archives:
 
    ```bash
-   git tag v0.4.8
-   git push origin v0.4.8
+   cargo build --workspace --locked
+   cargo test --workspace --locked
+   cargo fmt --all --check
+   cargo clippy --all-targets --locked -- -D warnings
+   cargo build --locked -p lift-cli -p lift-codegen
+   python3 scripts/validate_documentation.py
+   cargo package --workspace --exclude lift-tests --exclude lift-demo --locked
+   python3 scripts/validate_release.py --tag v0.5.0 --check-archives
    ```
 
-   > Trusted Publishing is configured per crate on crates.io (Settings →
-   > Trusted Publishing) for `rustnew/Lift`, workflow `publish.yml`. The
-   > workflow can also be triggered manually via the Actions tab
-   > (`workflow_dispatch`).
-   >
-   > crates.io does not allow overwriting a published version — a fix to an
-   > already-published release requires a new version bump.
+   Backend execution and rendered book checks run in CI as well. Commit and
+   review the changes, merge them, and check CI on the final revision. Then push
+   the exact version tag:
+
+   ```bash
+   git tag v0.5.0
+   git push origin v0.5.0
+   ```
+
+   The [`publish` workflow](.github/workflows/publish.yml) repeats the complete CI
+   suite and validates the tag before publishing the 13 crates in dependency
+   order through Trusted Publishing. Manual dispatch must select the version
+   tag, not a branch. Per-crate Trusted Publishing is configured on crates.io
+   for `rustnew/Lift` and workflow `publish.yml`; recheck it before releasing.
+   Published versions cannot be overwritten; corrections need a new version.
 
 4. Create a GitHub release:
 
    ```bash
-   gh release create v0.4.8 --title "..." --notes "..."
+   gh release create v0.5.0 --title "..." --notes "..."
    ```
 
 ### Manual fallback

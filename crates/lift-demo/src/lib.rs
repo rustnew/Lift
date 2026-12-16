@@ -2,9 +2,9 @@
 // LIFT Integration Test — Library Root
 // ============================================================================
 //
-// This crate rigorously tests the LIFT compiler framework on a real-world
-// problem: hybrid AI+Quantum classification of chest X-rays (pneumonia
-// detection). The architecture mirrors LIFT's own 6-step compilation pipeline:
+// Historical IR fixtures explore a CNN/VQC-shaped program without patient data
+// or GPU/QPU execution. The separate hybrid_classifier binary trains a small
+// synthetic CPU example. Fixtures follow this compilation pipeline:
 //
 //   Step 1 — Parse & Verify    (step1_parse)
 //   Step 2 — Static Analysis   (step2_analyse)
@@ -34,11 +34,11 @@ pub mod step3_optimise;
 /// estimation across multiple hardware targets.
 pub mod step4_predict;
 
-/// Step 5: Export to backend code — LLVM IR (GPU/CPU) and OpenQASM 3.0 (QPU).
+/// Step 5: Attempt checked CPU LLVM and experimental OpenQASM export.
 pub mod step5_export;
 
 /// Step 6: Feedback loop — budget enforcement (static + reactive), energy/CO₂
-/// estimation, and constraint validation for production deployment.
+/// estimation, and analytical constraint checks.
 pub mod step6_feedback;
 
 /// Programmatic IR construction for the CNN encoder and VQC circuit.

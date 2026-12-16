@@ -42,8 +42,13 @@ maintainers.
 This policy covers the LIFT compiler framework itself (the crates in this
 repository: `lift-core`, `lift-ast`, `lift-tensor`, `lift-quantum`,
 `lift-hybrid`, `lift-opt`, `lift-sim`, `lift-predict`, `lift-import`,
-`lift-export`, `lift-config`, `lift-cli`, `lift-codegen`). LIFT does not run
-untrusted input by design today — it has no execution runtime — so most
-realistic security concerns are in the parser/lexer (malformed `.lif`/`.lith`
-input) and the exporters (generated code correctness, not memory safety,
-since Rust's type system rules out the classic C/C++ vulnerability classes).
+`lift-export`, `lift-config`, `lift-cli`, `lift-codegen`). The parser, verifier and exporters process user-provided source and IR.
+The documented CPU LLVM runtime contains C code and exposes a raw pointer ABI;
+Rust's type system does not establish memory safety for generated code, foreign
+callers or invalid caller buffers. ONNX models execute in an external runtime.
+
+Relevant reports include malformed-input crashes or resource exhaustion,
+verifier bypasses, generated-code correctness and memory-safety defects, and
+output corruption. The framework is experimental and is not qualified as an
+isolation boundary for hostile multi-tenant workloads. See the
+[supported execution contract](docs/PRODUCTION-SUBSET.md) for caller obligations.

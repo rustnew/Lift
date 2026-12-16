@@ -4,9 +4,9 @@
 
 # LIFT Dialect Reference — Complete Guide
 
-**The definitive reference for every dialect, type, operation, and syntax rule in LIFT.**
-
-> After reading this document you will be able to write, read, configure, and assemble any `.lif` file for any model — classical AI, quantum circuits, or hybrid — without errors.
+Reference for the declared dialects, types, operation names and source syntax.
+Complete examples are checked in CI. The catalog includes research operations
+whose semantics or execution are not fully implemented.
 
 ---
 
@@ -40,7 +40,7 @@ module @name {             ← 2. Module
 
 ### Rules
 
-1. At least one `#dialect` directive at the top.
+1. Optional `#dialect` directives identify the dialects used; parsing also accepts programs without them.
 2. At least one `module` block.
 3. Each module contains one or more `func` declarations.
 4. Each function has parameters, optional return types, and a body of operations.
@@ -686,7 +686,7 @@ All take 3-5 inputs (Q, K, V, optional mask). FLOPs = 2*B*H*(S²*D + S*D²).
 
 # Part III — The `quantum` Dialect (Quantum Computing)
 
-Declare with `#dialect quantum`. Provides **50+ operations** for quantum circuits.
+Declare with `#dialect quantum`. Provides **48 declared operation names** for quantum circuits.
 
 **Critical rule**: all qubits follow the **linearity rule** — each qubit value must be consumed exactly once.
 
@@ -888,7 +888,7 @@ Each provider has a fixed set of natively supported gates. All other gates are d
 %a, %b = "quantum.cphase"(%q0, %q1) {angle = 3.14159} : (qubit, qubit) -> (qubit, qubit)
 ```
 
-> **Note**: LIFT automatically decomposes non-native gates into the target hardware's native set during compilation. You can write using any gate and the compiler handles the rest.
+> **Native lowering is restricted.** The configured gate-decomposition pass implements selected sequences and checks the resulting provider basis. Unsupported gates/providers return an error; writing a catalog gate does not guarantee a native decomposition or hardware execution.
 
 ## 3.9 Gate Properties
 
@@ -1944,7 +1944,7 @@ Common mistakes and how to avoid them:
 ├─────────────────────────────────────────────────────┤
 │ DIALECTS:                                           │
 │   tensor: 96 ops  (AI / ML)                        │
-│   quantum: 50+ ops (quantum circuits)              │
+│   quantum: 48 ops (quantum circuits)               │
 │   hybrid:  21 ops  (classical ↔ quantum bridge)    │
 └─────────────────────────────────────────────────────┘
 ```

@@ -5,9 +5,9 @@
 
 # LIFT v0.5 — Development Plan
 
-> **Status**: Active development target
+> **Status**: Historical plan; use the capability map and release record for current scope
 > **Scope**: Execution engine, functional importers, real LLVM lowering
-> **Version bump**: 0.5.0 (minor — new features, no breaking IR changes)
+> **Original version target**: 0.5.0. The current 0.5.0 candidate delivers a restricted subset and changes public analysis/export contracts.
 
 This plan breaks down the v0.5 milestone into concrete, independently
 mergeable work items. Each item lists the crates and files involved, the
@@ -37,7 +37,7 @@ The four work streams are independent and can be developed in parallel.
 **Target**: simulate quantum circuits on CPU (up to ~25 qubits) to validate
 circuits before deploying to real QPUs.
 
-**Status today**: `crates/lift-sim/src/quantum_sim.rs` performs *static*
+**Status when originally planned**: `crates/lift-sim/src/quantum_sim.rs` performs *static*
 analysis only (gate counts, depth, fidelity estimates). There is no numerical
 simulation.
 
@@ -69,7 +69,7 @@ Measurements (1024 shots): 00: 512, 11: 512
 **Target**: execute tensor ops with real values (numpy-like), enabling
 in-compiler evaluation of constant subgraphs.
 
-**Status today**: no runtime values; the IR holds shapes/types only.
+**Status when originally planned**: no runtime values; the IR holds shapes/types only.
 
 ### Tasks
 
@@ -93,7 +93,7 @@ prints each layer's output tensor.
 **Target**: emit executable LLVM IR with cuBLAS/cuDNN runtime calls (GPU) and
 a fallback CPU path.
 
-**Status today**: `lift-export/src/llvm.rs` emits a *textual skeleton* — module
+**Status when originally planned**: `lift-export/src/llvm.rs` emits a *textual skeleton* — module
 declarations and function signatures, without real code generation.
 
 ### Tasks
@@ -116,7 +116,7 @@ compiles with `clang` and runs on CPU without a GPU.
 
 **Target**: import ONNX, PyTorch FX, and OpenQASM 3 files into LIFT IR.
 
-**Status today**: `crates/lift-import/src/{onnx,pytorch,qasm}.rs` are stubs —
+**Status when originally planned**: `crates/lift-import/src/{onnx,pytorch,qasm}.rs` are stubs —
 error types and importer structs exist, but no parsing.
 
 ### Tasks

@@ -2,12 +2,9 @@
 // step5_export.rs — Step 5: Export to Backend Code
 // ============================================================================
 //
-// LIFT generates executable code from the optimised IR:
-//
-//   - **CNN → LLVM IR**: kernels for GPU/CPU execution (cuBLAS for matmuls,
-//     cuDNN for convolutions, fused kernels where possible).
-//   - **VQC → OpenQASM 3.0**: quantum circuit with native gates for the
-//     target QPU (after decomposition, mapping, and SWAP insertion).
+// These historical fixtures attempt CPU LLVM and OpenQASM formatting.
+// CNN operations outside the checked CPU subset are rejected; there is no
+// cuBLAS/cuDNN/GPU backend or QPU execution connector.
 //
 // Equivalent CLI:
 //   lift export opt.lif --backend llvm  -o cnn_kernel.ll

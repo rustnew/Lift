@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] — release candidate, prepared 2026-12-16
+
+This candidate integrates the IR/backend and quantum/documentation stabilization
+work since 0.4.8. LIFT remains experimental within the documented execution
+subset; it does not qualify the complete operation catalog or GPU/QPU execution.
+
+### Compatibility and migration
+- New public analysis fields and stricter verifier/export contracts warrant a
+  minor version bump before 1.0. Use `AnalysisReport::default()` with field
+  updates when constructing reports; review `estimates_complete` and warnings.
+- ONNX file output is binary ModelProto; select `--format text` or `--format json`
+  explicitly for readable output. Unsupported semantics now return errors.
+- LLVM exports use the documented status-returning C ABI and require the shipped
+  `lift-export/runtime/cpu_runtime.c` runtime.
+- Partial CLI predictions require `--allow-incomplete`; optimization with a
+  configured budget rejects unsupported/incomplete estimates before writing.
+
+### Fixed — quantum contracts and release preparation
+- Validate quantum/hybrid operand and result contracts, preserve multiwire model
+  results, normalize depolarizing channels, and compute channel fidelity/depth.
+- Enforce configuration values and static optimization budgets; reject
+  unsupported provider lowering and QASM semantics explicitly.
+- Add RZ to ideal IR simulation and independently parse the standard QASM subset.
+- Repair and execute complete documentation examples, compare documented CLI output, build rustdoc without warnings and check rendered book links.
+- Correct executable names, binary ONNX examples and obsolete demo/security claims; document the production qualification gate.
+- Validate all 13 packaged crates and their bundled runtime/license before
+  publication; require the complete CI suite before Trusted Publishing.
+
 ### Fixed — premortem follow-up
 - Replace placeholder LLVM emission with SSA-correct CPU lowering, real return handling, bounded-size arena allocation and a shipped f32/f64 runtime.
 - Emit checked binary ONNX ModelProto, text and JSON from one model; preserve unsigned/FP8/INT4 types, SiLU expansion, convolution attributes and softmax axis. Reject unsupported semantics explicitly.
@@ -33,11 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Adversarial IR and CLI regression tests, a reproducible large-graph workload,
   and an [industrial readiness audit](docs/STABILITY-AUDIT.md).
 
-### Planned (v0.5)
-- State-vector quantum simulator (CPU, up to ~25 qubits)
+### Remaining work after v0.5.0
+- Broader state-vector IR gate coverage and measurement sampling (current CPU limit: 20 qubits)
 - Tensor interpreter (numpy-like execution of tensor ops)
-- Real LLVM IR lowering with cuBLAS/cuDNN runtime calls
-- Functional importers — ONNX, PyTorch FX, OpenQASM 3 (currently stubs)
+- GPU LLVM lowering with cuBLAS/cuDNN runtime calls
+- Binary ONNX, PyTorch FX and OpenQASM 3 import (static FP32 ONNX JSON subset exists)
 - SABRE-style dynamic qubit re-placement
 
 ### Planned (v0.6)

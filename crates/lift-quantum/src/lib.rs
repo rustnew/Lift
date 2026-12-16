@@ -1,8 +1,9 @@
 //! LIFT Quantum: Quantum computing dialect for the LIFT compiler framework.
 //!
-//! Provides 50+ quantum gates (IBM, Rigetti, IonQ, Quantinuum native sets),
+//! Declares 48 quantum gate names, including provider-specific representations,
 //! noise models, Kraus channels, quantum error correction codes, and device
-//! topology representations with shortest-path routing.
+//! topology representations with shortest-path routing. Ideal CPU simulation
+//! supports H/X/Z/RZ/CX in IR for at most 20 qubits; no QPU runtime is supplied.
 
 pub mod dialect;
 pub mod gates;
