@@ -1,4 +1,4 @@
-# LIFT — A UNIFIED INTERMEDIATE REPRESENTATION FOR AI AND QUANTUM COMPUTING
+# LIFT : A UNIFIED INTERMEDIATE REPRESENTATION FOR AI AND QUANTUM COMPUTING
 
 > A Rust compiler framework for representing, verifying and transforming tensor and quantum programs.
 
