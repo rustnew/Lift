@@ -687,6 +687,8 @@ p code,td code {
 }
 .terminal-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
   padding: 12px 18px;
@@ -961,6 +963,35 @@ html:not(.js) .copy-button {
   }
   .section h2 {
     font-size: 2.55rem;
+  }
+}
+@media(max-width:400px) {
+  .panel-body {
+    padding: 20px 14px;
+  }
+  .panel-bar {
+    padding: 10px 12px;
+    font-size: .53rem;
+  }
+  .ir-lane {
+    grid-template-columns: minmax(0,1fr) 16px minmax(0,1fr);
+    gap: 5px;
+  }
+  .ir-node {
+    min-width: 0;
+    padding: 10px 8px;
+    font-size: .6rem;
+  }
+  .ir-node strong {
+    font-size: .68rem;
+  }
+  .ir-core strong {
+    font-size: 1.55rem;
+  }
+  .panel-footer {
+    padding: 10px 12px;
+    font-size: .52rem;
+    gap: 8px;
   }
 }
 @media(prefers-reduced-motion:reduce) {
