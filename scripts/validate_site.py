@@ -70,17 +70,17 @@ def main():
                     assert clipboard == page.locator("#install-command").text_content()
                     page.evaluate("window.scrollTo(0, 0)")
                     page.screenshot(path=str(screenshots / f"{language}-{size}.png"), full_page=True)
-                    if args.print_previews and language == "fr" and size in ("desktop", "mobile"):
+                    if args.print_previews and (language, size) in (("en", "desktop"), ("fr", "mobile")):
                         preview = page.screenshot(type="jpeg", quality=40)
-                        print(f"LIFT_SITE_PREVIEW {size} {base64.b64encode(preview).decode()}", flush=True)
+                        print(f"LIFT_SITE_PREVIEW {language}-{size} {base64.b64encode(preview).decode()}", flush=True)
                     page.locator(".lang").click()
                     expect(page.locator("html")).to_have_attribute("lang", "fr" if language == "en" else "en")
                     page.goto(base + filename)
                     page.locator(".doc-card").first.click()
-                    expect(page.locator("h1")).to_contain_text("Why I created LIFT" if language == "en" else "Pourquoi j’ai créé LIFT")
+                    expect(page.locator("main h1")).to_contain_text("Why I created LIFT" if language == "en" else "Pourquoi j’ai créé LIFT")
                     page.goto(base + filename)
                     page.locator(".nav a[href='introduction.html']").click()
-                    expect(page.locator("h1")).to_contain_text("LIFT")
+                    expect(page.locator("main h1")).to_contain_text("LIFT")
                     page.goto(base + "index.html#quick-start")
                     expect(page).to_have_url(base + "introduction.html#quick-start")
                     assert not errors, f"Browser errors for {language}/{size}: {errors}"
