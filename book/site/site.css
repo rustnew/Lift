@@ -207,6 +207,9 @@ p code,td code {
   align-items: center;
   padding: 38px 0 70px;
 }
+.hero-grid > *, .section-heading > *, .why-grid > *, .get-started > *, .scope-grid > *, .docs-grid > * {
+  min-width: 0;
+}
 .hero h1 {
   font-size: clamp(3.7rem,6.6vw,6.3rem);
   font-weight: 550;
@@ -966,6 +969,9 @@ html:not(.js) .copy-button {
   }
 }
 @media(max-width:400px) {
+  .section h2 {
+    font-size: 2.15rem;
+  }
   .panel-body {
     padding: 20px 14px;
   }

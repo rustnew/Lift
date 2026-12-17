@@ -54,7 +54,7 @@ def main():
                     overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
                     if overflow:
                         print(page.evaluate("""[...document.querySelectorAll('main *')]
-                            .filter(el => el.getBoundingClientRect().right > innerWidth)
+                            .filter(el => !el.closest('.comparison-wrap, pre') && el.getBoundingClientRect().right > innerWidth)
                             .slice(0, 20).map(el => ({tag:el.tagName, class:el.className,
                                 right:el.getBoundingClientRect().right, text:el.textContent.slice(0,80)}))"""), flush=True)
                         page.screenshot(path=str(screenshots / f"overflow-{language}-{size}.png"), full_page=True)
