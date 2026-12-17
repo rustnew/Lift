@@ -85,6 +85,11 @@ bash examples/validate_all.sh
 
 This is also run in CI on every push to `main` and on pull requests.
 
+Documentation CI builds the book, repairs edit links to their repository paths
+and checks rendered files and anchors. After deployment, the Pages workflow
+also fetches the public home page, chapters and assets and compares their
+contents with that build. Missing files or stale content fail the workflow.
+
 ## Publishing
 
 Releases are published to [crates.io](https://crates.io). The process:

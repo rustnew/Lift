@@ -27,5 +27,5 @@
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Security Policy](SECURITY.md)
 - [Publishing & Visibility](docs/PUBLISHING.md)
-- [0.5.0 Release Candidate](docs/RELEASE-0.5.0.md)
+- [0.5.0 Release](docs/RELEASE-0.5.0.md)
 - [Project Description](docs/ANNOUNCEMENTS.md)

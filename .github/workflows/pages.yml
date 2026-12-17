@@ -34,8 +34,8 @@ jobs:
       - name: Build book
         run: mdbook build target/book-staging
 
-      - name: Check rendered links
-        run: python3 scripts/prepare_book.py --check-rendered
+      - name: Finalize book and check rendered links
+        run: python3 scripts/prepare_book.py --finalize
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -48,3 +48,8 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Verify the public site matches this deployment
+        env:
+          BOOK_URL: ${{ steps.deployment.outputs.page_url }}
+        run: python3 scripts/prepare_book.py --check-live "$BOOK_URL"

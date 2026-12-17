@@ -2,14 +2,18 @@
 """Stage the book with repository-relative documentation paths and check links."""
 from pathlib import Path
 from html.parser import HTMLParser
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import shutil
-import sys
-from urllib.parse import unquote, urlsplit
+import time
+from urllib.parse import quote, unquote, urlsplit
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "target/book-staging"
+EDIT_URL = "https://github.com/rustnew/Lift/edit/main/"
 
 
 def prepare():
@@ -55,6 +59,16 @@ def prepare():
     return STAGE
 
 
+def finalize():
+    # mdBook includes the staging source directory in {path}; these paths
+    # must refer to the repository sources, including the renamed introduction.
+    for page in (STAGE / "book").rglob("*.html"):
+        text = page.read_text()
+        text = text.replace(EDIT_URL + "src/index.md", EDIT_URL + "README.md")
+        page.write_text(text.replace(EDIT_URL + "src/", EDIT_URL))
+    check_rendered()
+
+
 def check_rendered():
     class Links(HTMLParser):
         def __init__(self):
@@ -81,6 +95,10 @@ def check_rendered():
     errors = []
     for page, links in pages.items():
         for raw in links.targets:
+            if raw.startswith(EDIT_URL):
+                source = ROOT / unquote(urlsplit(raw).path.split("/edit/main/", 1)[1])
+                if not source.is_file():
+                    errors.append(f"{page.name}: missing edit source {raw}")
             url = urlsplit(raw)
             if url.scheme or url.netloc:
                 continue
@@ -99,8 +117,62 @@ def check_rendered():
     print(f"Rendered local files and anchors validated across {len(pages)} HTML pages")
 
 
+def check_live(base_url, attempts=6, pause=10):
+    """Compare the public site with this deployment's generated files."""
+    check_rendered()
+    if urlsplit(base_url).scheme not in ("https", "http") or not urlsplit(base_url).netloc:
+        raise ValueError("Expected an HTTP(S) Pages URL")
+    base_url = base_url.rstrip("/") + "/"
+    output = STAGE / "book"
+    pending = {
+        path.relative_to(output).as_posix(): path
+        for path in output.rglob("*")
+        if path.is_file() and not path.name.startswith(".") and path.name != "404.html"
+    }
+    pending[""] = output / "index.html"  # Also check the normal site entry point.
+    total = len(pending)
+
+    def fetch(item):
+        relative, path = item
+        request = urllib.request.Request(
+            base_url + quote(relative),
+            headers={"User-Agent": "LIFT-Pages-check", "Cache-Control": "no-cache"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                if response.read() != path.read_bytes():
+                    return relative, "content differs from the deployed build"
+        except OSError as error:
+            return relative, str(error)
+        return relative, None
+
+    for attempt in range(attempts):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            errors = {path: error for path, error in pool.map(fetch, pending.items()) if error}
+        if not errors:
+            print(f"Live Pages verified: {total} URLs match the deployed build at {base_url}")
+            return
+        pending = {path: pending[path] for path in errors}
+        if attempt + 1 < attempts:
+            print(f"Waiting for Pages propagation: {len(errors)} URLs pending", flush=True)
+            time.sleep(pause)
+    raise ValueError("Live Pages verification failed:\n" + "\n".join(
+        f"{base_url}{path}: {error}" for path, error in sorted(errors.items())
+    ))
+
+
 if __name__ == "__main__":
-    if "--check-rendered" in sys.argv:
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check-rendered", action="store_true")
+    action.add_argument("--finalize", action="store_true")
+    action.add_argument("--check-live", metavar="URL")
+    args = parser.parse_args()
+    if args.check_rendered:
         check_rendered()
+    elif args.finalize:
+        finalize()
+    elif args.check_live:
+        check_live(args.check_live)
     else:
         prepare()

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Repair documentation edit links to point to repository sources and remove the
+  obsolete release-candidate label from the book navigation.
+- Verify the live GitHub Pages home page, chapters and assets against the
+  deployed build after every deployment; reject missing or stale content.
 - Create the GitHub Release after confirming all 13 registry versions, including
   when uploads already completed, so the repository release badge stays current.
 - Update installation instructions and release records to reflect the verified
