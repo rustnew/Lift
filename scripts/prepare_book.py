@@ -73,7 +73,7 @@ def finalize():
 
 
 def build_site():
-    """Add the bilingual landing while preserving the book's chapter URLs."""
+    """Add the English landing and preserve previously shared chapter URLs."""
     site = ROOT / "book/site"
     output = STAGE / "book"
     assets = output / "assets"
@@ -84,13 +84,35 @@ def build_site():
         "TENSOR_SOURCE": (site / "examples/tensor.lif").read_text().rstrip(),
         "QUANTUM_SOURCE": (ROOT / "examples/quantum_bell.lif").read_text().rstrip(),
     }
-    for name in ("index.html", "fr.html"):
-        template = (site / name).read_text()
-        rendered = re.sub(r"@@([A-Z_]+)@@", lambda match: html.escape(replacements[match[1]]), template)
-        (output / name).write_text(rendered)
+    template = (site / "index.html").read_text()
+    rendered = re.sub(r"@@([A-Z_]+)@@", lambda match: html.escape(replacements[match[1]]), template)
+    (output / "index.html").write_text(rendered)
     for name in ("site.css", "site.js"):
         shutil.copy2(site / name, assets / name)
-    print(f"English and French landing pages built for LIFT {version}")
+    # Older search results and shared links used chapter URLs at the site root.
+    # Retired French URLs also lead to English content rather than returning 404.
+    redirects = {
+        "fr.html": "index.html",
+        "docs/POURQUOI-LIFT.html": "WHY-LIFT.html",
+        "POURQUOI-LIFT.html": "docs/WHY-LIFT.html",
+    }
+    for chapter in (output / "docs").glob("*.html"):
+        if chapter.name not in ("index.html", "introduction.html", "404.html", "print.html", "fr.html", "POURQUOI-LIFT.html"):
+            redirects[chapter.name] = f"docs/{chapter.name}"
+    for name, destination in redirects.items():
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        link = html.escape(destination, quote=True)
+        target.write_text(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="robots" content="noindex">'
+            '<title>LIFT — Continue to the English documentation</title>'
+            f'<meta http-equiv="refresh" content="0;url={link}"></head>'
+            '<body><p>The LIFT website is available in English. '
+            f'<a href="{link}">Continue to the current page.</a></p></body></html>'
+        )
+    print(f"English landing built for LIFT {version}; {len(redirects)} compatibility redirects")
 
 
 def check_rendered():

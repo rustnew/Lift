@@ -1,6 +1,6 @@
 # Why I created LIFT
 
-[Lire en français](POURQUOI-LIFT.md) · [Implementation boundaries](CAPABILITIES.md)
+[Implementation boundaries](CAPABILITIES.md)
 
 LIFT starts from a design goal: make tensor computation and quantum computation
 visible to the same compiler infrastructure, with explicit types, verification

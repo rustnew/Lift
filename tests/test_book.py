@@ -53,17 +53,26 @@ class Book(unittest.TestCase):
         source = '%y = "tensor.relu"(%x) : tensor<4xf32>'
         (site / "examples/tensor.lif").write_text(source)
         (self.root / "examples/quantum_bell.lif").write_text('"quantum.h"(%q)')
-        for name in ("index.html", "fr.html"):
-            (site / name).write_text('<h1>LIFT @@VERSION@@</h1><pre>@@TENSOR_SOURCE@@</pre>@@QUANTUM_SOURCE@@')
+        (site / "index.html").write_text('<h1>LIFT @@VERSION@@</h1><pre>@@TENSOR_SOURCE@@</pre>@@QUANTUM_SOURCE@@')
         for name in ("site.css", "site.js"):
             (site / name).write_text("asset")
         (self.output / "introduction.html").write_text("Original book introduction")
+        (self.output / "fr.html").write_text("Obsolete French page")
+        (self.output / "docs").mkdir()
+        (self.output / "docs/LIFT_Guide.html").write_text("Current guide")
+        (self.output / "LIFT_Guide.html").write_text("Obsolete root guide")
         book.build_site()
-        for name in ("index.html", "fr.html"):
-            rendered = (self.output / name).read_text()
-            self.assertIn("LIFT 0.5.0", rendered)
-            self.assertIn(html.escape(source), rendered)
-            self.assertNotIn("@@", rendered)
+        rendered = (self.output / "index.html").read_text()
+        self.assertIn("LIFT 0.5.0", rendered)
+        self.assertIn(html.escape(source), rendered)
+        self.assertNotIn("@@", rendered)
+        retired = (self.output / "fr.html").read_text()
+        self.assertIn('lang="en"', retired)
+        self.assertIn('content="0;url=index.html"', retired)
+        self.assertNotIn("Obsolete French", retired)
+        self.assertIn('url=docs/LIFT_Guide.html', (self.output / "LIFT_Guide.html").read_text())
+        self.assertIn('url=WHY-LIFT.html', (self.output / "docs/POURQUOI-LIFT.html").read_text())
+        self.assertEqual((self.output / "docs/LIFT_Guide.html").read_text(), "Current guide")
         self.assertEqual((self.output / "introduction.html").read_text(), "Original book introduction")
         self.assertEqual((self.output / "assets/site.js").read_text(), "asset")
 

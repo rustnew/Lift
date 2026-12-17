@@ -5,6 +5,8 @@ language = "en"
 description = "Unified intermediate representation for AI and quantum computing."
 
 [output.html]
+default-theme = "light"
+preferred-dark-theme = "light"
 site-url = "/Lift/"
 no-section-label = true
 git-repository-url = "https://github.com/rustnew/Lift"

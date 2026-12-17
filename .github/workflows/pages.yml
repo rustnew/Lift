@@ -23,6 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Diagnose current public entry points
+        run: |
+          for path in '' index.html LIFT_Guide.html docs/LIFT_Guide.html; do
+            curl --silent --show-error --location --max-time 20 --output /dev/null \
+              --write-out 'HTTP %{http_code}: %{url_effective}\n' \
+              "https://rustnew.github.io/Lift/$path" || true
+          done
+
       - name: Prepare mdbook sources
         run: python3 scripts/prepare_book.py
 
@@ -76,3 +84,8 @@ jobs:
         env:
           BOOK_URL: ${{ steps.deployment.outputs.page_url }}
         run: python3 scripts/prepare_book.py --check-live "$BOOK_URL"
+
+      - name: Verify the public site in Chromium
+        env:
+          BOOK_URL: ${{ steps.deployment.outputs.page_url }}
+        run: python3 scripts/validate_site.py --url "$BOOK_URL"

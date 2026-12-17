@@ -91,11 +91,12 @@ also fetches the public home page, chapters and assets and compares their
 contents with that build. Missing files or stale content fail the workflow.
 
 The presentation sources are in `book/site/`. The book introduction stays at
-`introduction.html`, while `index.html` and `fr.html` present the project in
-English and French. After building mdBook, run `python3 scripts/prepare_book.py
+`introduction.html`, while `index.html` presents the project in English.
+Previously shared chapter and retired language URLs redirect to English pages.
+After building mdBook, run `python3 scripts/prepare_book.py
 --finalize` and `python3 scripts/prepare_book.py --site`. The displayed release
 version comes from `Cargo.toml`; the IR examples come from checked source files.
-The browser checks cover both languages on desktop/mobile, keyboard tabs,
+The browser checks cover English on desktop/mobile, keyboard tabs,
 clipboard, documentation navigation and reading without JavaScript:
 
 ```bash

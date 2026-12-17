@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Replace the README-only Pages entry point with an English/French project
+- Use a light presentation with vivid blue, coral and green accents; keep the
+  documentation light even when the device prefers a dark theme.
+- Keep the entire public site in English and redirect retired language URLs.
+- Preserve the root-level documentation URLs used by older search results.
+- Replace the README-only Pages entry point with an English project
   presentation, an illustrated IR model, checked examples and a sourced design
   rationale explaining the motivation, alternatives and implementation tradeoffs.
 - Keep the documentation chapters and old README section links accessible;
