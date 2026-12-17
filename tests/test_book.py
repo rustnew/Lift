@@ -53,7 +53,7 @@ class Book(unittest.TestCase):
         source = '%y = "tensor.relu"(%x) : tensor<4xf32>'
         (site / "examples/tensor.lif").write_text(source)
         (self.root / "examples/quantum_bell.lif").write_text('"quantum.h"(%q)')
-        (site / "index.html").write_text('<h1>LIFT @@VERSION@@</h1><pre>@@TENSOR_SOURCE@@</pre>@@QUANTUM_SOURCE@@')
+        (site / "index.html").write_text('<link href="assets/site.css"><script src="assets/site.js"></script><h1>LIFT @@VERSION@@</h1><pre>@@TENSOR_SOURCE@@</pre>@@QUANTUM_SOURCE@@')
         for name in ("site.css", "site.js"):
             (site / name).write_text("asset")
         (self.output / "introduction.html").write_text("Original book introduction")
@@ -66,6 +66,8 @@ class Book(unittest.TestCase):
         self.assertIn("LIFT 0.5.0", rendered)
         self.assertIn(html.escape(source), rendered)
         self.assertNotIn("@@", rendered)
+        self.assertIn("assets/site.css?v=", rendered)
+        self.assertIn("assets/site.js?v=", rendered)
         retired = (self.output / "fr.html").read_text()
         self.assertIn('lang="en"', retired)
         self.assertIn('content="0;url=index.html"', retired)
@@ -75,6 +77,9 @@ class Book(unittest.TestCase):
         self.assertEqual((self.output / "docs/LIFT_Guide.html").read_text(), "Current guide")
         self.assertEqual((self.output / "introduction.html").read_text(), "Original book introduction")
         self.assertEqual((self.output / "assets/site.js").read_text(), "asset")
+        (site / "site.css").write_text("updated asset")
+        book.build_site()
+        self.assertNotEqual((self.output / "index.html").read_text(), rendered)
 
     def test_book_readme_links_target_the_preserved_introduction(self):
         (self.root / "book/src").mkdir(parents=True)

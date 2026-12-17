@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import html
+import hashlib
 import os
 import re
 import shutil
@@ -86,6 +87,9 @@ def build_site():
     }
     template = (site / "index.html").read_text()
     rendered = re.sub(r"@@([A-Z_]+)@@", lambda match: html.escape(replacements[match[1]]), template)
+    for name in ("site.css", "site.js"):
+        fingerprint = hashlib.sha256((site / name).read_bytes()).hexdigest()[:12]
+        rendered = rendered.replace(f"assets/{name}", f"assets/{name}?v={fingerprint}")
     (output / "index.html").write_text(rendered)
     for name in ("site.css", "site.js"):
         shutil.copy2(site / name, assets / name)
