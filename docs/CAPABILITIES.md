@@ -66,6 +66,6 @@ real workloads before relying on latency, memory or hardware-cost estimates.
 
 Quantum and documentation follow-up evidence: [QUANTUM-STABILIZATION.md](QUANTUM-STABILIZATION.md).
 
-The current candidate and deployment qualification gaps are tracked in
+The current release and deployment qualification gaps are tracked in
 [RELEASE-0.5.0.md](RELEASE-0.5.0.md). Successful tests alone do not establish
 production support for workloads outside the execution contract.

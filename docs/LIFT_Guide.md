@@ -85,17 +85,17 @@ Source (.lif) → Lexer → Parser → IR (SSA) → Verification → Optimisatio
 
 ```toml
 [dependencies]
-lift-core     = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-ast      = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-tensor   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-quantum  = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-hybrid   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-opt      = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-sim      = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-predict  = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-import   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-export   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-config   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-core     = "0.5.0"
+lift-ast      = "0.5.0"
+lift-tensor   = "0.5.0"
+lift-quantum  = "0.5.0"
+lift-hybrid   = "0.5.0"
+lift-opt      = "0.5.0"
+lift-sim      = "0.5.0"
+lift-predict  = "0.5.0"
+lift-import   = "0.5.0"
+lift-export   = "0.5.0"
+lift-config   = "0.5.0"
 ```
 
 ---

@@ -103,9 +103,9 @@ cargo test --workspace --locked
 ### 2.3 Use as a Library
 
 These paths assume your manifest is at the LIFT checkout root. For a separate
-application, use absolute paths to that checkout or the pinned Git dependencies
-in the [README library example](../README.md#as-a-library). Version 0.5.0 is a
-release candidate until its crates.io publication is confirmed.
+application, use absolute paths to that checkout or the published 0.5.0 dependencies
+in the [README library example](../README.md#as-a-library). All 13 crates were
+published on 2026-12-16.
 
 ```toml
 [dependencies]

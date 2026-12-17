@@ -117,7 +117,10 @@ Releases are published to [crates.io](https://crates.io). The process:
    matching `v<version>` tag before Trusted Publishing. It refuses to move an
    existing tag to another commit or to reuse a yanked version. Uploads run in
    dependency order; the final step verifies all 13 registry versions and
-   checksums of archives uploaded by that job.
+   checksums of archives uploaded by that job, then creates the GitHub Release
+   using the existing version tag and marks it as latest. This also repairs a
+   missing GitHub Release when all crates were already published. Existing
+   releases are preserved; GitHub API errors fail the job.
 
    A manual dispatch can run from `main` or the matching version tag. Tag pushes
    remain supported too. Publication runs are serialized. If an upload fails,
@@ -126,11 +129,8 @@ Releases are published to [crates.io](https://crates.io). The process:
    configured for `rustnew/Lift` and `publish.yml`; verify this configuration
    before releasing.
 
-4. Create a GitHub release:
-
-   ```bash
-   gh release create v0.5.0 --title "..." --notes "..."
-   ```
+4. Confirm the workflow succeeded and the matching version appears on
+   [GitHub Releases](https://github.com/rustnew/Lift/releases/latest).
 
 ### Manual fallback
 

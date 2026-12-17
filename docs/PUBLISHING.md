@@ -7,18 +7,19 @@ AI, and quantum ecosystems, plus the channels still to pursue.
 
 | Channel | URL | Status |
 |---------|-----|--------|
-| crates.io (13 crates) | https://crates.io/crates/lift-core | Last recorded release: v0.4.8; 0.5.0 not published |
+| crates.io (13 crates) | https://crates.io/crates/lift-core | v0.5.0 published and all 13 versions verified on 2026-12-16 |
 | docs.rs (13 crates) | https://docs.rs/lift-core | ✅ |
 | GitHub repo | https://github.com/rustnew/Lift | ✅ |
-| GitHub Releases | https://github.com/rustnew/Lift/releases | Historical releases; current count not rechecked |
-| GitHub Pages (docs book) | https://rustnew.github.io/Lift/ | Latest inspected deployment failed; local book build checked |
+| GitHub Releases | https://github.com/rustnew/Lift/releases | Created automatically after registry verification; previously omitted by the workflow |
+| GitHub Pages (docs book) | https://rustnew.github.io/Lift/ | Deployment succeeded on 2026-12-16 ([run](https://github.com/rustnew/Lift/actions/runs/49776926083)) |
 | GitHub Discussions | https://github.com/rustnew/Lift/discussions | ✅ |
-| crates.io Trusted Publishing | 13 crates → `rustnew/Lift` workflow `publish.yml` | Recorded configuration; recheck before publishing |
+| crates.io Trusted Publishing | 13 crates → `rustnew/Lift` workflow `publish.yml` | Used successfully for all 13 crates on 2026-12-16 |
 
 > The repository records all 13 crates as configured for [Trusted Publishing](https://crates.io/docs/trusted-publishing)
 > (OIDC, no API token). A version/dispatch change on main or a `v*` tag triggers
 > [`.github/workflows/publish.yml`](../.github/workflows/publish.yml), which
-> validates CI, preserves the version tag and publishes missing crates in dependency order. See
+> validates CI, preserves the version tag, publishes missing crates in dependency
+> order and creates the GitHub Release after registry verification. See
 > [CONTRIBUTING.md](../CONTRIBUTING.md#publishing).
 
 ## Previously submitted ecosystem pull requests (status not rechecked)
@@ -66,11 +67,15 @@ Ready-to-post texts for each channel are in [ANNOUNCEMENTS.md](ANNOUNCEMENTS.md)
   Availability of alternative names must be checked before reserving them.
 - lib.rs indexes crates.io automatically; no manual submission needed.
 
-## Release candidate 0.5.0
+## Release 0.5.0
 
-The workspace version is 0.5.0. The registry's last confirmed release in the
-repository is 0.4.8; 0.5.0 is a candidate until the publishing workflow succeeds
-for all 13 crates. See [RELEASE-0.5.0.md](RELEASE-0.5.0.md) for checks and blockers.
+The workspace and all 13 published crates are at 0.5.0. The
+[publication run](https://github.com/rustnew/Lift/actions/runs/49776926084)
+passed the complete CI suite, published every crate and confirmed all registry
+versions on 2026-12-16. The original workflow omitted GitHub Release creation,
+leaving the repository's release badge at v0.4.7 despite successful uploads.
+The final publication step now creates that release even when no upload is needed.
+See [RELEASE-0.5.0.md](RELEASE-0.5.0.md) for evidence and remaining deployment limits.
 
 The supported execution subset and remaining limits are maintained in
 [CAPABILITIES.md](CAPABILITIES.md), [PRODUCTION-SUBSET.md](PRODUCTION-SUBSET.md)

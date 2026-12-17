@@ -1,7 +1,8 @@
-# LIFT 0.5.0 release candidate
+# LIFT 0.5.0 release
 
-Prepared on 2026-12-16 from the stabilization implementation at
-`46f89ad7d1ae13bb555755d477db82a96bd93f54` (PR #6), following merged PR #5.
+Published on 2026-12-16 from
+`14d487963c033087302a5579200096af2d266037`, tagged `v0.5.0`, after merging
+the stabilization implementation in PR #6 and the release preparation.
 Version 0.5.0 accounts for changed public analysis structures and stricter
 export/verification contracts. See [CHANGELOG.md](../CHANGELOG.md) for migration.
 
@@ -17,22 +18,34 @@ export/verification contracts. See [CHANGELOG.md](../CHANGELOG.md) for migration
 
 ## Publishing procedure
 
-The existing CI at PR #6 passed all nine jobs on revision `46f89ad`. Main's last
-CI failure was a cancelled macOS job; its LLVM/ONNX, Linux, Windows and MSRV jobs
-passed. Pages failed at artifact lookup during deployment, separately from book rendering.
-
-This candidate adds package verification to CI and makes the publishing job wait
-for the entire CI suite. Pushes changing the workspace manifest or publication workflow on `main` can
+The publishing job waits for the entire CI suite, including package verification.
+Pushes changing the workspace manifest or publication workflow on `main` can
 start publication after CI. Manual dispatch supports `main` and the exact
 version tag. The publishing job creates the matching tag with its own scoped
 GitHub token, refuses to move existing tags, skips already present versions
-and verifies all 13 registry versions before reporting success.
+and verifies all 13 registry versions before creating the matching GitHub Release.
 
-After merging the reviewed release candidate, the publication workflow checks
-the final revision and creates `v0.5.0` for it. The `publish.yml` workflow uses the existing
-per-crate Trusted Publishing configuration and publishes in dependency order.
-Inspect its result and confirm each crate version before announcing the release.
-Do not claim publication from successful local package checks alone.
+The `publish.yml` workflow uses per-crate Trusted Publishing and publishes in
+dependency order. The GitHub Release step also runs when all packages already
+exist, so an interrupted or previously omitted release step can be resumed.
+It requires the existing tag and successful registry verification, preserves
+existing releases and fails on GitHub authorization/network errors.
+
+## Remote verification
+
+Rechecked on 2026-12-17 through the GitHub API:
+
+| Check | Observed result |
+| --- | --- |
+| [Publication run](https://github.com/rustnew/Lift/actions/runs/49776926084) | Passed all 10 validation jobs, then published all 13 crates and confirmed all registry versions at 0.5.0 |
+| [Main CI](https://github.com/rustnew/Lift/actions/runs/49776926233) | Passed, including Linux/Windows/macOS, Rust 1.80.1, packages, LLVM/ONNX execution and documentation |
+| [GitHub Pages](https://github.com/rustnew/Lift/actions/runs/49776926083) | Book build, rendered link checks, artifact upload and deployment all passed |
+| Version tag | Remote `v0.5.0` points to the published revision `14d4879` |
+
+The original publication workflow stopped after registry verification and did
+not create a GitHub Release. GitHub's latest release therefore remained v0.4.7,
+even though crates.io publication and Pages deployment had succeeded. Release
+creation is now part of the final publication step.
 
 ## Scope
 
@@ -40,7 +53,7 @@ The framework remains experimental. CPU LLVM/ONNX execution is qualified only
 for [the documented subset](PRODUCTION-SUBSET.md). Ideal quantum simulation and
 static estimates do not qualify GPU/QPU execution or general hybrid training.
 
-## Current verification and blockers
+## Local preparation checks
 
 Local results on Linux x86_64, using the tracked lockfile:
 
@@ -67,23 +80,15 @@ New checks compile the model-builder/export examples and compare documented CLI
 and code-generator output with real isolated executions. Book staging now maps
 README links to the rendered introduction page.
 
-Publication blockers:
-
-- The local shell cannot resolve `github.com` or `crates.io`. Registry upload
-  cannot be attempted. The supplied registry credential was not tested or saved.
-- The GitHub connector rejects merge/blob writes with HTTP 403. The owner
-  merged PR #6 as `bd609fd`. Its exact signed commit is preserved in local
-  history, and prepared `main` was successfully pushed as `3c94edb`. The
-  release workflow update still needs its own remote checks and publication result.
-- The connector exposes neither tag creation nor workflow dispatch.
-- The last inspected Pages run uploaded its artifact successfully, then failed
-  to find it during deployment. Local book rendering is verified; a successful
-  live deployment still needs confirmation.
+The earlier local network and connector limitations did not prevent the
+GitHub-hosted workflow from completing publication and Pages deployment.
+The remote verification above supersedes those preparation-time blockers.
 
 ## Production qualification gate
 
 Production readiness is a requested acceptance criterion, not an established
-result of the current suite. Publication remains pending this qualification.
+result of the current suite. The experimental release is published; production
+qualification remains pending.
 The deployment owner still needs to specify a representative model/circuit,
 platform, concurrency and memory/latency/throughput limits. Run that workload
 through the packaged normal entry point and its real caller/runtime, compare

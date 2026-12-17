@@ -7,7 +7,7 @@
 
 > **Status**: Historical plan; use the capability map and release record for current scope
 > **Scope**: Execution engine, functional importers, real LLVM lowering
-> **Original version target**: 0.5.0. The current 0.5.0 candidate delivers a restricted subset and changes public analysis/export contracts.
+> **Original version target**: 0.5.0. The published 0.5.0 release delivers a restricted subset and changes public analysis/export contracts.
 
 This plan breaks down the v0.5 milestone into concrete, independently
 mergeable work items. Each item lists the crates and files involved, the

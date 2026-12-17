@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0] — release candidate, prepared 2026-12-16
+### Fixed
+- Create the GitHub Release after confirming all 13 registry versions, including
+  when uploads already completed, so the repository release badge stays current.
+- Update installation instructions and release records to reflect the verified
+  0.5.0 publication and successful documentation deployment.
 
-This candidate integrates the IR/backend and quantum/documentation stabilization
+## [0.5.0] — 2026-12-16
+
+This release integrates the IR/backend and quantum/documentation stabilization
 work since 0.4.8. LIFT remains experimental within the documented execution
 subset; it does not qualify the complete operation catalog or GPU/QPU execution.
 

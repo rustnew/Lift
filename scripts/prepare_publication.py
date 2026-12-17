@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 from validate_release import ORDER, ROOT
 
@@ -77,6 +78,54 @@ def verify_publication(version, target_directory):
     print(f"All {len(ORDER)} crates at {version} confirmed in the registry")
 
 
+def github_api(path, payload=None):
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={
+            "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "LIFT-publication",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def publish_github_release(version, target_directory):
+    # Also run when every crate already exists: a successful upload alone does
+    # not update GitHub's latest release or the README release badge.
+    verify_publication(version, target_directory)
+    tag = f"v{version}"
+    github_api(f"git/ref/tags/{quote(tag, safe='')}")  # Never invent or move a tag.
+    try:
+        release = github_api(f"releases/tags/{quote(tag, safe='')}")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        repository = os.environ["GITHUB_REPOSITORY"]
+        source = f"https://github.com/{repository}/blob/{tag}"
+        release = github_api("releases", {
+            "tag_name": tag,
+            "name": tag,
+            "draft": False,
+            "prerelease": False,
+            "make_latest": "true",
+            "body": (
+                f"All {len(ORDER)} LIFT crates at {version} are published on "
+                "[crates.io](https://crates.io/crates/lift-core).\n\n"
+                f"```bash\ncargo install lift-cli --version {version} --locked\n```\n\n"
+                f"See [CHANGELOG.md]({source}/CHANGELOG.md) for changes and migration notes.\n\n"
+                "LIFT remains experimental. See the "
+                f"[supported execution boundaries]({source}/docs/PRODUCTION-SUBSET.md)."
+            ),
+        })
+    if release["draft"] or release["prerelease"]:
+        raise ValueError(f"{tag} exists as a draft or prerelease; expected a published release")
+    print(f"GitHub Release confirmed: {release['html_url']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
@@ -84,6 +133,7 @@ def main():
     action.add_argument("--ensure-tag", action="store_true")
     action.add_argument("--exists", choices=ORDER)
     action.add_argument("--verify", action="store_true")
+    action.add_argument("--github-release", action="store_true")
     args = parser.parse_args()
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
@@ -98,6 +148,8 @@ def main():
             raise SystemExit(3)
     elif args.verify:
         verify_publication(version, metadata["target_directory"])
+    elif args.github_release:
+        publish_github_release(version, metadata["target_directory"])
     else:
         crates = missing_crates(version)
         print(f"Release {version}: {len(crates)} crates still need publication")

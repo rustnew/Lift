@@ -121,9 +121,9 @@ Full architecture and the crate dependency graph: [docs/LIFT_design.md](docs/LIF
 ### Crates
 
 The workspace contains 15 crates: the 13 library/tool packages below, plus the
-repository-only `lift-tests` and `lift-demo` packages. Published crates and
-documentation may lag the implementation on `main`; use the source checkout
-for the behavior described here.
+repository-only `lift-tests` and `lift-demo` packages. All 13 distributable
+packages were published at **0.5.0 on 2026-12-16**, after the full CI suite
+passed. See the [release verification record](docs/RELEASE-0.5.0.md).
 
 | Crate | Description |
 |-------|-------------|
@@ -165,24 +165,21 @@ cargo run --release --locked -p lift-cli -- predict examples/quantum_bell.lif --
 ```
 
 The executable is `target/release/lift` (`target/release/lift.exe` on Windows).
-`cargo install lift-cli --locked` installs a published release; it may not contain
-the changes described for this checkout. `--allow-incomplete` acknowledges that a static
+`cargo install lift-cli --version 0.5.0 --locked` installs the published release.
+`--allow-incomplete` acknowledges that a static
 prediction is partial; it does not make the estimate hardware-validated.
 
 ### As a library
 
-To use the implementation described here from another Rust project, pin the
-audited source revision. PR #6 contains this implementation and is still
-awaiting merge; version 0.5.0 remains a local release candidate. Update the pin
-deliberately when upgrading.
+To use the published 0.5.0 implementation from another Rust project:
 
 ```toml
 [dependencies]
-lift-core   = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-ast    = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-tensor = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-opt    = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
-lift-export = { git = "https://github.com/rustnew/Lift.git", rev = "46f89ad7d1ae13bb555755d477db82a96bd93f54" }
+lift-core   = "0.5.0"
+lift-ast    = "0.5.0"
+lift-tensor = "0.5.0"
+lift-opt    = "0.5.0"
+lift-export = "0.5.0"
 ```
 
 ```rust
@@ -307,7 +304,7 @@ flowchart LR
     V3 --> V4 --> V5 --> V6
 ```
 
-**Implemented in the 0.5.0 release candidate** — `O0`–`O3` pipelines,
+**Implemented in the 0.5.0 release** — `O0`–`O3` pipelines,
 managed-pass rollback, selected semantic contracts, limited CPU quantum
 simulation, checked CPU LLVM/binary ONNX exports, and restricted ONNX JSON import.
 

@@ -25,7 +25,7 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # Create the matching version tag after validation.
+      contents: write  # Create the version tag and GitHub Release after validation.
       id-token: write   # OIDC for crates.io Trusted Publishing
     steps:
       - uses: actions/checkout@v4
@@ -91,5 +91,7 @@ jobs:
           done
           echo "All crates published"
 
-      - name: Confirm all thirteen registry versions
-        run: python3 scripts/prepare_publication.py --verify
+      - name: Confirm registry versions and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_publication.py --github-release
