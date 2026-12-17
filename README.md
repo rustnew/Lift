@@ -26,10 +26,12 @@ and the [initial stability audit](docs/STABILITY-AUDIT.md).
 
 ## Why LIFT?
 
-AI models run on GPUs, quantum circuits run on QPUs, and hybrid
-classical-quantum workloads (VQE, QAOA, quantum machine learning) need both —
-but today they live in separate IRs and separate toolchains with no shared
-way to reason about them.
+LIFT explores a shared Rust representation for tensor and quantum programs,
+keeping domain meaning, verification and static resource constraints together.
+MLIR, StableHLO, ONNX and QIR already address important parts of this ecosystem.
+LIFT's motivation is its particular combination of abstractions and tooling.
+Read the [design rationale](docs/WHY-LIFT.md), also available
+[in French](docs/POURQUOI-LIFT.md), for the alternatives and tradeoffs.
 
 1. **One IR, two worlds** — tensors and qubits share one SSA graph, so
    classical and quantum data dependencies can be represented together.

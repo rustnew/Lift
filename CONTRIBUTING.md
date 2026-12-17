@@ -90,6 +90,20 @@ and checks rendered files and anchors. After deployment, the Pages workflow
 also fetches the public home page, chapters and assets and compares their
 contents with that build. Missing files or stale content fail the workflow.
 
+The presentation sources are in `book/site/`. The book introduction stays at
+`introduction.html`, while `index.html` and `fr.html` present the project in
+English and French. After building mdBook, run `python3 scripts/prepare_book.py
+--finalize` and `python3 scripts/prepare_book.py --site`. The displayed release
+version comes from `Cargo.toml`; the IR examples come from checked source files.
+The browser checks cover both languages on desktop/mobile, keyboard tabs,
+clipboard, documentation navigation and reading without JavaScript:
+
+```bash
+python -m pip install -r tests/site-requirements.txt
+python -m playwright install --with-deps chromium
+python scripts/validate_site.py
+```
+
 ## Publishing
 
 Releases are published to [crates.io](https://crates.io). The process:

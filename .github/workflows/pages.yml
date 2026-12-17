@@ -34,8 +34,31 @@ jobs:
       - name: Build book
         run: mdbook build target/book-staging
 
-      - name: Finalize book and check rendered links
-        run: python3 scripts/prepare_book.py --finalize
+      - name: Finalize book, build landing and check rendered links
+        run: |
+          python3 scripts/prepare_book.py --finalize
+          python3 scripts/prepare_book.py --site
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install browser checks
+        run: |
+          python3 -m pip install -r tests/site-requirements.txt
+          python3 -m playwright install --with-deps chromium
+
+      - name: Check desktop and mobile interactions
+        run: python3 scripts/validate_site.py --print-previews
+
+      - name: Save site previews
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: site-previews
+          path: target/site-previews
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

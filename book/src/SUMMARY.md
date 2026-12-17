@@ -1,6 +1,8 @@
 # Summary
 
 - [Introduction](README.md)
+- [Why LIFT exists](docs/WHY-LIFT.md)
+- [Pourquoi LIFT existe](docs/POURQUOI-LIFT.md)
 
 ---
 

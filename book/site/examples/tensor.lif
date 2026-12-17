@@ -1,0 +1,8 @@
+#dialect tensor
+
+module @activation {
+    func @forward(%x: tensor<4xf32>) -> tensor<4xf32> {
+        %y = "tensor.relu"(%x) : (tensor<4xf32>) -> tensor<4xf32>
+        return %y
+    }
+}

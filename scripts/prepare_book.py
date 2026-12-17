@@ -4,10 +4,12 @@ from pathlib import Path
 from html.parser import HTMLParser
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import html
 import os
 import re
 import shutil
 import time
+import tomllib
 from urllib.parse import quote, unquote, urlsplit
 import urllib.request
 
@@ -24,16 +26,16 @@ def prepare():
     source.mkdir()
     shutil.copy2(ROOT / "book/book.toml", STAGE / "book.toml")
     summary = (ROOT / "book/src/SUMMARY.md").read_text()
-    (source / "SUMMARY.md").write_text(summary.replace("(README.md)", "(index.md)"))
+    (source / "SUMMARY.md").write_text(summary.replace("(README.md)", "(introduction.md)"))
     shutil.copytree(ROOT / "docs", source / "docs")
     for name in ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "CODE_OF_CONDUCT.md", "SECURITY.md"]:
-        shutil.copy2(ROOT / name, source / ("index.md" if name == "README.md" else name))
+        shutil.copy2(ROOT / name, source / ("introduction.md" if name == "README.md" else name))
     for document in source.rglob("*.md"):
         relative = document.relative_to(source)
         original = ROOT / relative
         if relative == Path("SUMMARY.md"):
             original = ROOT / "book/src/SUMMARY.md"
-        elif relative == Path("index.md"):
+        elif relative == Path("introduction.md"):
             original = ROOT / "README.md"
 
         def repository_link(match):
@@ -43,7 +45,7 @@ def prepare():
                 return match.group(0)
             repository_target = (original.parent / path).resolve()
             if repository_target == ROOT / "README.md":
-                destination = Path(os.path.relpath(source / "index.md", document.parent)).as_posix()
+                destination = Path(os.path.relpath(source / "introduction.md", document.parent)).as_posix()
                 suffix = "#" + fragment if fragment else ""
                 return f"]({destination}{suffix})"
             if (document.parent / path).exists():
@@ -64,9 +66,31 @@ def finalize():
     # must refer to the repository sources, including the renamed introduction.
     for page in (STAGE / "book").rglob("*.html"):
         text = page.read_text()
+        text = text.replace(EDIT_URL + "src/introduction.md", EDIT_URL + "README.md")
         text = text.replace(EDIT_URL + "src/index.md", EDIT_URL + "README.md")
         page.write_text(text.replace(EDIT_URL + "src/", EDIT_URL))
     check_rendered()
+
+
+def build_site():
+    """Add the bilingual landing while preserving the book's chapter URLs."""
+    site = ROOT / "book/site"
+    output = STAGE / "book"
+    assets = output / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    replacements = {
+        "VERSION": version,
+        "TENSOR_SOURCE": (site / "examples/tensor.lif").read_text().rstrip(),
+        "QUANTUM_SOURCE": (ROOT / "examples/quantum_bell.lif").read_text().rstrip(),
+    }
+    for name in ("index.html", "fr.html"):
+        template = (site / name).read_text()
+        rendered = re.sub(r"@@([A-Z_]+)@@", lambda match: html.escape(replacements[match[1]]), template)
+        (output / name).write_text(rendered)
+    for name in ("site.css", "site.js"):
+        shutil.copy2(site / name, assets / name)
+    print(f"English and French landing pages built for LIFT {version}")
 
 
 def check_rendered():
@@ -166,12 +190,16 @@ if __name__ == "__main__":
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check-rendered", action="store_true")
     action.add_argument("--finalize", action="store_true")
+    action.add_argument("--site", action="store_true")
     action.add_argument("--check-live", metavar="URL")
     args = parser.parse_args()
     if args.check_rendered:
         check_rendered()
     elif args.finalize:
         finalize()
+    elif args.site:
+        build_site()
+        check_rendered()
     elif args.check_live:
         check_live(args.check_live)
     else:

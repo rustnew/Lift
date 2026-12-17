@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1012">
+  <title>LIFT — An IR for AI and quantum computing</title>
+  <meta name="description" content="Why another intermediate representation? Discover LIFT: a Rust compiler framework that brings tensors, qubits, verification and resource analysis into one SSA model.">
+  <link rel="canonical" href="https://rustnew.github.io/Lift/">
+  <link rel="alternate" hreflang="en" href="https://rustnew.github.io/Lift/">
+  <link rel="alternate" hreflang="fr" href="https://rustnew.github.io/Lift/fr.html">
+  <meta property="og:title" content="LIFT — AI and quantum. One shared IR.">
+  <meta property="og:description" content="A focused Rust compiler framework for representing, verifying and transforming tensor and quantum programs.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rustnew.github.io/Lift/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html" aria-label="LIFT home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>LIFT</a>
+      <nav class="nav" aria-label="Main navigation">
+        <a class="desktop-link" href="#why">Why LIFT</a>
+        <a class="desktop-link" href="#ecosystem">The ecosystem</a>
+        <a href="introduction.html">Docs <span aria-hidden="true">↗</span></a>
+        <a class="github desktop-link" href="https://github.com/rustnew/Lift">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="lang" href="fr.html" lang="fr" hreflang="fr" aria-label="Lire en français">FR</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="eyebrow"><span class="dot" aria-hidden="true"></span> v@@VERSION@@ · Open source · Built in Rust</div>
+      <div class="hero-grid">
+        <div>
+          <h1 id="hero-title">AI and quantum.<br><span>One shared IR.</span></h1>
+          <p class="hero-lead">Keep the meaning of a computation visible.<br>LIFT brings <strong>tensors, qubits and resource constraints</strong> into one intermediate representation, with tools to verify, transform and analyse it.</p>
+          <div class="actions"><a class="button" href="#why">Why build LIFT? <span aria-hidden="true">↓</span></a><a class="button secondary" href="#start">Try the compiler <span aria-hidden="true">↗</span></a></div>
+          <p class="hero-note">Experimental compiler infrastructure. A tested CPU subset, with room to grow.</p>
+        </div>
+        <figure class="ir-panel" aria-label="Tensor operations and quantum gates share the LIFT SSA core and its verification, transformation and analysis tools" style="margin:0">
+          <div class="panel-bar mono"><span>THE LIFT COMPILATION MODEL</span><span class="live">.lif → SSA</span></div>
+          <div class="panel-body">
+            <div class="ir-caption mono">PRESERVE THE COMPUTATION'S INTENT</div>
+            <div class="ir-lane mono"><div class="ir-node"><strong>tensor.matmul</strong>shape · dtype · values</div><span class="ir-arrow" aria-hidden="true">→</span><div class="ir-node"><strong>tensor.relu</strong>typed tensor results</div></div>
+            <div class="ir-lane mono"><div class="ir-node quantum"><strong>quantum.h</strong>qubit · gate · resources</div><span class="ir-arrow" aria-hidden="true">→</span><div class="ir-node quantum"><strong>quantum.cx</strong>explicit SSA wires</div></div>
+            <div class="ir-core"><strong>One SSA core.</strong><p>Tensor, quantum and hybrid operation families.</p></div>
+            <div class="pipeline mono"><span>VERIFY</span><span>TRANSFORM</span><span>ANALYSE</span><span>EXPORT</span></div>
+          </div>
+          <figcaption class="panel-footer mono"><span>A shared representation</span><span>Execution depends on the backend.</span></figcaption>
+        </figure>
+      </div>
+      <div class="facts" aria-label="Project facts"><div><strong>3 dialect families</strong><span>Tensor · quantum · hybrid</span></div><div><strong>13 published crates</strong><span>Version @@VERSION@@ on crates.io</span></div><div><strong>LLVM + ONNX</strong><span>Numerically tested CPU subset</span></div><div><strong>Rust 1.80+</strong><span>MIT licensed · Linux / macOS / Windows CI</span></div></div>
+    </section>
+
+    <section id="why" class="section wrap" aria-labelledby="why-title">
+      <div class="section-heading"><div><div class="section-no">01 / The reason to exist</div><h2 id="why-title">Why another IR?</h2></div><p class="section-intro">The useful question is what information a representation preserves, which rules it checks, and what it lets us build.</p></div>
+      <div class="why-grid">
+        <div class="why-text">
+          <p>An intermediate representation is the compiler's working model of a program. A matrix multiplication can remain a typed tensor operation, or become loops, loads and arithmetic. Both views matter, at different stages.</p>
+          <p><strong>LIFT was created to work on the problem before that high-level meaning disappears.</strong> For AI, this means keeping shapes, element types and tensor dependencies explicit. For quantum programs, it means retaining gate parameters, qubit uses and circuit resources.</p>
+          <p>The project puts those concepts in a shared Rust framework. The aim is to experiment with verification, transformations and resource budgets across these domains while making each backend's supported path explicit.</p>
+          <a class="text-link" href="docs/WHY-LIFT.html">Read the full design rationale <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="principles">
+          <article class="principle"><span class="mono">01</span><div><h3>Represent the domain directly.</h3><p>A tensor has a shape and an element type. A quantum value has resource constraints. These belong in the model the compiler reasons about.</p></div></article>
+          <article class="principle"><span class="mono">02</span><div><h3>Check before transforming.</h3><p>Validate the supported contracts. Reject invalid IR. Managed passes restore the IR when a transformation fails verification.</p></div></article>
+          <article class="principle"><span class="mono">03</span><div><h3>Make resources part of the question.</h3><p>Inspect static FLOP, memory and circuit estimates. Enforce configured budgets where analysis is complete, before replacing output.</p></div></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="ecosystem" class="section wrap" aria-labelledby="ecosystem-title">
+      <div class="section-heading"><div><div class="section-no">02 / A place in the ecosystem</div><h2 id="ecosystem-title">Different levels.<br>Different jobs.</h2></div><p class="section-intro">AI-specific IRs already exist. MLIR, StableHLO and ONNX are important parts of that ecosystem. LIFT explores a particular combination of domain model, Rust APIs and resource-aware tooling.</p></div>
+      <div class="comparison-wrap" role="region" aria-label="Comparison of compiler representations" tabindex="0">
+        <table class="comparison"><caption class="visually-hidden">Where LIFT fits alongside existing compiler technologies</caption><thead><tr><th scope="col">Project</th><th scope="col">Its central role</th><th scope="col">How LIFT relates</th></tr></thead><tbody>
+          <tr><td><a href="https://llvm.org/docs/LangRef.html">LLVM IR ↗</a></td><td>A low-level SSA representation for compilation and optimization.</td><td>LIFT keeps tensor and quantum concepts above low-level code. Its checked CPU exporter can emit LLVM IR.</td></tr>
+          <tr><td><a href="https://mlir.llvm.org/">MLIR ↗</a></td><td>An extensible compiler infrastructure with dialects and multiple abstraction levels, including machine learning.</td><td>A LIFT-like design could be implemented as MLIR dialects. This project instead explores a standalone Rust implementation; there is no MLIR bridge today.</td></tr>
+          <tr><td><a href="https://openxla.org/stablehlo">StableHLO ↗</a></td><td>High-level ML operations and a portability layer between ML frameworks and compilers.</td><td>LIFT adds its own tensor, quantum and hybrid operation families to one model. It does not currently import or export StableHLO.</td></tr>
+          <tr><td><a href="https://onnx.ai/onnx/intro/concepts.html">ONNX ↗</a></td><td>A model representation and operator specification for ML interoperability.</td><td>LIFT exports a checked subset to binary ONNX. Import is currently limited to a small static FP32 protobuf-JSON subset.</td></tr>
+          <tr><td><a href="https://github.com/qir-alliance/qir-spec/blob/main/specification/README.md">QIR ↗</a></td><td>An LLVM-based representation for quantum programs, including classical computation.</td><td>LIFT keeps explicit tensor operations alongside quantum resource concepts. It is not a QIR implementation and has no QIR backend.</td></tr>
+          <tr><td>LIFT</td><td>A Rust framework for tensor, quantum and hybrid IR, verification, passes and static resource analysis.</td><td>A focused research platform with documented executable subsets. Choose it to study or extend these design choices.</td></tr>
+        </tbody></table>
+      </div>
+      <p class="comparison-note">These are complementary roles, not a performance ranking. For a deployment that already fits an established compiler stack, its supported targets, tools and ecosystem may make it the better choice. Links above point to each project's own documentation.</p>
+    </section>
+
+    <section id="inside" class="section wrap" aria-labelledby="inside-title">
+      <div class="section-heading"><div><div class="section-no">03 / Read the representation</div><h2 id="inside-title">Small programs.<br>Explicit meaning.</h2></div><p class="section-intro">A <code>.lif</code> file exposes the values, types and operations that the compiler works with. These are complete examples checked by the actual CLI.</p></div>
+      <div class="example">
+        <div class="code-side"><div class="tabs" role="tablist" aria-label="IR example"><button class="tab" id="tensor-tab" role="tab" aria-selected="true" aria-controls="tensor-example" type="button">Tensor / AI</button><button class="tab" id="quantum-tab" role="tab" aria-selected="false" aria-controls="quantum-example" tabindex="-1" type="button">Quantum</button></div><div class="code-content" id="tensor-example" role="tabpanel" aria-labelledby="tensor-tab" tabindex="0"><div class="code-label mono">activation.lif · A TYPED TENSOR OPERATION</div><pre><code>@@TENSOR_SOURCE@@</code></pre></div><div class="code-content" id="quantum-example" role="tabpanel" aria-labelledby="quantum-tab" tabindex="0" hidden><div class="code-label mono">quantum_bell.lif · EXPLICIT QUBIT FLOW</div><pre><code>@@QUANTUM_SOURCE@@</code></pre></div></div>
+        <div class="example-side"><h3>What the compiler can see.</h3><ol><li><strong>The operation's intent.</strong> ReLU is a tensor activation; H and CX are quantum gates.</li><li><strong>The value contract.</strong> Shapes, dtypes, qubit inputs and results remain explicit.</li><li><strong>The transformation boundary.</strong> SSA and supported domain contracts can be checked before and after a managed pass.</li></ol><p class="mini-note">The two examples illustrate separate programs sharing the same IR infrastructure. A hybrid execution or training runtime is future work.</p><a class="text-link" href="docs/DIALECTS.html">Explore the dialects <span aria-hidden="true">↗</span></a></div>
+      </div>
+    </section>
+
+    <section id="status" class="section wrap" aria-labelledby="status-title">
+      <div class="section-heading"><div><div class="section-no">04 / The current release</div><h2 id="status-title">An ambitious direction.<br>A concrete starting point.</h2></div><p class="section-intro">Version @@VERSION@@ is published. The framework remains experimental: the execution contract describes the subset you can actually evaluate.</p></div>
+      <div class="scope-grid"><article class="scope-card"><div class="scope-tag mono">Available today</div><h3>Build, inspect, verify.</h3><ul><li>Rust APIs, a text frontend, SSA verification and selected tensor / quantum contracts.</li><li>13 optimization passes with different coverage, plus managed rollback on failure.</li><li>CPU LLVM and binary ONNX exports for a numerically tested tensor subset.</li><li>Ideal CPU state-vector simulation, up to 20 qubits; IR gates H, X, Z, RZ and CX.</li><li>Static resource estimates and configured CLI budgets, with incomplete estimates reported.</li></ul></article><article class="scope-card future"><div class="scope-tag mono">The next problems to solve</div><h3>Extend, then qualify.</h3><ul><li>Broader tensor execution, shape semantics and model import coverage.</li><li>GPU kernels and QPU execution integrations.</li><li>Hybrid training, automatic differentiation and VQE / QAOA execution.</li><li>General control flow and branch-sensitive quantum resource analysis.</li><li>Representative workload benchmarks and production qualification.</li></ul></article></div>
+      <p class="scope-foot">Static estimates are not hardware measurements. The operation catalog is not a list of executable kernels. <a href="docs/PRODUCTION-SUBSET.html">Read the supported CPU subset and calling contract ↗</a></p>
+    </section>
+
+    <section id="start" class="section wrap" aria-labelledby="start-title">
+      <div class="get-started"><div><div class="section-no">05 / Try it yourself</div><h2 id="start-title">Start with a<br>program you can inspect.</h2><p>Install the published CLI, get the examples, and verify a small tensor model. Inspect its analysis before exporting it.</p><p>Requires Rust 1.80 or newer. Run these commands in your terminal; the website does not execute code.</p><a class="text-link" href="introduction.html#quick-start">Read the full quick start <span aria-hidden="true">↗</span></a></div><div class="terminal"><div class="terminal-header mono"><span>TERMINAL · v@@VERSION@@</span><button class="copy-button" data-copy="install-command" data-success="Commands copied." data-failure="Select and copy the commands manually." type="button">Copy commands</button></div><pre><code id="install-command">cargo install lift-cli --version @@VERSION@@ --locked
+git clone https://github.com/rustnew/Lift.git
+cd Lift
+
+lift verify examples/tensor_mlp.lif
+lift analyse examples/tensor_mlp.lif
+lift export examples/tensor_mlp.lif \
+  --backend onnx --output model.onnx</code></pre><p id="copy-status" class="hero-note" role="status" style="padding:0 22px"></p></div></div>
+    </section>
+
+    <section id="documentation" class="section wrap" aria-labelledby="docs-title"><div class="section-heading"><div><div class="section-no">06 / Go deeper</div><h2 id="docs-title">From the idea<br>to the implementation.</h2></div><p class="section-intro">Understand the choices. Follow the examples. Check the boundaries before choosing a workload.</p></div><div class="docs-grid"><a class="doc-card" href="docs/WHY-LIFT.html"><span class="doc-number mono">01 / DESIGN RATIONALE</span><h3>Why LIFT exists <span aria-hidden="true">↗</span></h3><p>The motivation, alternatives, tradeoffs and the questions this project still needs to answer.</p></a><a class="doc-card" href="docs/LIFT_Guide.html"><span class="doc-number mono">02 / USER GUIDE</span><h3>Build with LIFT <span aria-hidden="true">↗</span></h3><p>IR construction, passes, configuration and the CLI, with runnable examples.</p></a><a class="doc-card" href="docs/CAPABILITIES.html"><span class="doc-number mono">03 / CAPABILITY MAP</span><h3>Know the support <span aria-hidden="true">↗</span></h3><p>Implemented behavior, execution limits and verification entry points.</p></a></div></section>
+    <div class="closing wrap"><h2>Study the model.<br>Help shape what comes next.</h2><a class="button secondary" href="https://github.com/rustnew/Lift">Explore the repository <span aria-hidden="true">↗</span></a></div>
+  </main>
+  <footer class="footer"><div class="wrap footer-inner"><div><span class="brand-small">LIFT</span>AI &amp; quantum compiler infrastructure · MIT · v@@VERSION@@</div><div><a href="https://github.com/rustnew/Lift/actions/workflows/ci.yml">CI</a><a href="https://github.com/rustnew/Lift/releases">Releases</a><a href="https://docs.rs/lift-core">API reference</a><a href="fr.html" lang="fr" hreflang="fr">Français</a></div></div></footer>
+</body>
+</html>

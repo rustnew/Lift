@@ -45,6 +45,11 @@ def main():
               "rust_examples": 0, "output_snapshots": 0}
     with tempfile.TemporaryDirectory(prefix="lift-docs-") as directory:
         scratch = Path(directory)
+        # The public landing embeds these complete sources, rather than keeping
+        # a second untested copy of the examples in HTML.
+        for fixture in (ROOT / "book/site/examples/tensor.lif", ROOT / "examples/quantum_bell.lif"):
+            run([LIFT, "verify", fixture], ROOT)
+            totals["complete_ir"] += 1
         for document in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
             outputs = {}
             text = document.read_text()

@@ -116,3 +116,9 @@ jobs:
           mdbook-version: '0.4.40'
       - run: mdbook build target/book-staging
       - run: python scripts/prepare_book.py --finalize
+      - run: python scripts/prepare_book.py --site
+      - name: Check landing in Chromium
+        run: |
+          python -m pip install -r tests/site-requirements.txt
+          python -m playwright install --with-deps chromium
+          python scripts/validate_site.py

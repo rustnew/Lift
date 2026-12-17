@@ -1,5 +1,6 @@
 """Book regressions: repository edit links and the actual deployed files."""
 import io
+import html
 from pathlib import Path
 import tempfile
 import sys
@@ -43,6 +44,41 @@ class Book(unittest.TestCase):
         (self.output / "guide.html").write_text(f'<a href="{book.EDIT_URL}src/docs/guide.md">Edit</a>')
         book.finalize()
         self.assertIn(book.EDIT_URL + "docs/guide.md", (self.output / "guide.html").read_text())
+
+    def test_landing_keeps_the_book_and_escapes_real_example_sources(self):
+        site = self.root / "book/site"
+        (site / "examples").mkdir(parents=True)
+        (self.root / "examples").mkdir()
+        (self.root / "Cargo.toml").write_text('[workspace.package]\nversion="0.5.0"\n')
+        source = '%y = "tensor.relu"(%x) : tensor<4xf32>'
+        (site / "examples/tensor.lif").write_text(source)
+        (self.root / "examples/quantum_bell.lif").write_text('"quantum.h"(%q)')
+        for name in ("index.html", "fr.html"):
+            (site / name).write_text('<h1>LIFT @@VERSION@@</h1><pre>@@TENSOR_SOURCE@@</pre>@@QUANTUM_SOURCE@@')
+        for name in ("site.css", "site.js"):
+            (site / name).write_text("asset")
+        (self.output / "introduction.html").write_text("Original book introduction")
+        book.build_site()
+        for name in ("index.html", "fr.html"):
+            rendered = (self.output / name).read_text()
+            self.assertIn("LIFT 0.5.0", rendered)
+            self.assertIn(html.escape(source), rendered)
+            self.assertNotIn("@@", rendered)
+        self.assertEqual((self.output / "introduction.html").read_text(), "Original book introduction")
+        self.assertEqual((self.output / "assets/site.js").read_text(), "asset")
+
+    def test_book_readme_links_target_the_preserved_introduction(self):
+        (self.root / "book/src").mkdir(parents=True)
+        (self.root / "book/book.toml").write_text('[book]\ntitle="LIFT"\n')
+        (self.root / "book/src/SUMMARY.md").write_text('- [Introduction](README.md)\n')
+        (self.root / "docs").mkdir()
+        (self.root / "docs/guide.md").write_text('[Start](../README.md#quick-start)')
+        for name in ("CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "CODE_OF_CONDUCT.md", "SECURITY.md"):
+            (self.root / name).write_text(name)
+        book.prepare()
+        self.assertIn("(introduction.md)", (self.stage / "src/SUMMARY.md").read_text())
+        self.assertIn("(../introduction.md#quick-start)", (self.stage / "src/docs/guide.md").read_text())
+        self.assertEqual((self.stage / "src/introduction.md").read_text(), (self.root / "README.md").read_text())
 
     def test_live_home_page_and_assets_must_match_the_build(self):
         with patch.object(book.urllib.request, "urlopen", side_effect=self.response) as fetch:

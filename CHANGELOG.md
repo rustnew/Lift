@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Replace the README-only Pages entry point with an English/French project
+  presentation, an illustrated IR model, checked examples and a sourced design
+  rationale explaining the motivation, alternatives and implementation tradeoffs.
+- Keep the documentation chapters and old README section links accessible;
+  verify responsive layout and interactions in Chromium before Pages publication.
 - Repair documentation edit links to point to repository sources and remove the
   obsolete release-candidate label from the book navigation.
 - Verify the live GitHub Pages home page, chapters and assets against the
