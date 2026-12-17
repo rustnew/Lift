@@ -1,0 +1,43 @@
+name: Pages connectivity
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages-connectivity.yml
+      - scripts/diagnose_pages.py
+
+permissions:
+  contents: read
+  pages: read
+
+jobs:
+  public-access:
+    name: Public access (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read actual Pages configuration
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/rustnew/Lift/pages --jq '{status, html_url, public, cname, build_type, https_enforced, source}'
+      - name: Check system DNS, Google, Cloudflare and every IPv4 endpoint
+        run: python scripts/diagnose_pages.py --output target/pages-connectivity-${{ runner.os }}.json
+      - name: Save connectivity evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pages-connectivity-${{ runner.os }}
+          path: target/pages-connectivity-*.json
+          if-no-files-found: ignore
+          retention-days: 7
